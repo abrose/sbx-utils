@@ -405,6 +405,42 @@ test_public_pin_passes() {
   assert_eq "" "$out"
 }
 
+test_pin_keeps_client_words_checked() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  local hex=2d29beff030819f54f9c7d144562e7d9873b186c probe word
+  for probe in "git+https://github.com/abrose/sbx-kit-quillmart.git#ref=$hex:quillmart" \
+    "git+https://github.com/abrose/sbx-kit-sample-node.git#ref=$hex:sample-node" \
+    "docker.io/docker/sbx-kit-quillmart:latest:quillmart" \
+    "docker.io/docker/sbx-kit-node:1.0-quillmart:quillmart"; do
+    word=${probe##*:}
+    run_check "${probe%:*}"
+    assert_eq 1 "$rc"
+    printf '%s\n' "$out" | grep -qxF "$word" || fail "no $word in [$out] for $probe"
+  done
+}
+
+test_public_pin_with_compound_kit_name_passes() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  # the fixture namespace holds the secret ledger_token, so `token` is a strong part there (a true flag, not a pin bug)
+  rm "$tmp/work/acme-repo/.sbx-broker"
+  run_check 'git+https://github.com/abrose/sbx-kit-claude-token.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c
+docker.io/docker/sbx-kit-claude:latest'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+test_public_word_passes_as_weak_word() {
+  s7_remote
+  printf '# No Java 21 / Maven kit in the catalog: see the missing-kit report in this folder.\nagent: sbx-kit-claude\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'Java 21 with Maven'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+  printf '# ledger app\nagent: sbx-kit-claude\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'The ledger fails.'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF ledger || fail "no ledger in [$out]"
+}
+
 test_foreign_pin_flagged() {
   s7_remote git@github.com:quillmart/sample-node.git
   run_check 'git+https://github.com/quillmart/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c'

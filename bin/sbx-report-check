@@ -164,18 +164,22 @@ done
 sort -u "$work/strong" >"$work/strong.s"
 sort -u "$work/weak" >"$work/weak.s"
 sort -u "$work/sparts" >"$work/sparts.s"
+# Public technology names (lib/public-words.txt) are generic for weak words, and a strong PART that names one is no
+# project fact. A whole strong word on the list stays strong.
+grep -v '^#' "$root/lib/public-words.txt" | tr '[:upper:]' '[:lower:]' | awk 'NF' | sort -u >"$work/public.s" || true
+cat "$work/public.s" >>"$work/generic"
 sort -u "$work/generic" >"$work/generic.s"
 comm -23 "$work/weak.s" "$work/generic.s" >"$work/checked"
-# A strong PART that names a public technology (lib/public-words.txt) is no project fact; a whole strong word stays.
-grep -v '^#' "$root/lib/public-words.txt" | tr '[:upper:]' '[:lower:]' | awk 'NF' | sort -u >"$work/public.s" || true
 comm -23 "$work/sparts.s" "$work/public.s" >"$work/sparts.c"
 
 # The placeholders of the report rules, <kind> or <kind-a> with a kind of this fixed list, are not project words, even
 # when a project folder is named like one (acme-repo, task-app). Any other <...> stays and counts like other words, so
 # a project name in angle brackets (<acme-shop>, <acmeshop>) is still found.
 kinds='project|repo|host|port|secret|ns|task|branch|org|user|path|url|db|alias|route|sha|version|layer|instance|kit|n'
+# Public catalog pins lose only their fixed parts (owner, host, .git#ref=<sha>); the kit name and the tag stay in the
+# text and are checked like any word.
 sed -E "s/<($kinds)(-[a-z])?>/ /g" "$report" |
-  sed -E 's#git\+https://github\.com/abrose/sbx-kit-[a-z0-9-]+\.git\#ref=[0-9a-f]{40}# #g; s#docker\.io/docker/sbx-kit-[a-z0-9-]+:[A-Za-z0-9._-]+# #g' >"$work/report.txt"
+  sed -E 's#git\+https://github\.com/abrose/sbx-kit-([a-z0-9-]+)\.git\#ref=[0-9a-f]{40}# \1 #g; s#docker\.io/docker/sbx-kit-([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' >"$work/report.txt"
 tokens <"$work/report.txt" | sort -u >"$work/report"
 # whole tokens and their parts of 3 or more characters, for the match against whole strong words (crm in CRM-tool)
 whole <"$work/report.txt" | sort -u >"$work/report.whole3"
