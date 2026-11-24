@@ -1,0 +1,59 @@
+# Names of public technologies, one lower-case word per line (4 or more characters).
+# sbx-report-check lets a PART of a project word on this list pass (java in sample-java-pg), so a report can name
+# its layer. A whole project word never passes, whatever the list holds. No ordinary English words here.
+# catalog layers
+node
+docker
+github
+playwright
+claude
+# languages and runtimes
+java
+kotlin
+scala
+groovy
+python
+ruby
+golang
+rust
+dotnet
+csharp
+swift
+elixir
+erlang
+haskell
+typescript
+javascript
+deno
+nodejs
+perl
+# build and package tools
+maven
+gradle
+pnpm
+yarn
+poetry
+cargo
+nuget
+composer
+bundler
+# databases and brokers
+postgres
+postgresql
+mysql
+mariadb
+redis
+mongo
+mongodb
+sqlite
+kafka
+rabbitmq
+# frameworks
+spring
+react
+angular
+svelte
+django
+flask
+rails
+laravel

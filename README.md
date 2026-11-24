@@ -100,6 +100,8 @@ prints a line of the report.
   count, even when they are common words: `orders` in `acme-orders` is a project fact. Weak words have 4 or more
   characters. Words in secret paths count only when they are not common words.
 - A project word also counts without separators and inside a longer name: `AcmeShopClient` holds `acme-shop`.
+- Public catalog kit pins pass, and so does a part of a project word that is on `lib/public-words.txt` (`java` in
+  `sample-java-pg`); a whole project word never does.
 - Of a git remote, only URLs count: `url`, `pushurl`, the bases of `insteadOf` rewrites and the effective URLs of
   `git remote -v`. Host, port, user (not `git`) and path count, not the scheme or `origin`. A public forge host
   (`github.com`, `gitlab.com`, `bitbucket.org`, also with `www.` or `ssh.`) does not count; the owner or group and the

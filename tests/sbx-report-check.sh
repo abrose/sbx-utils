@@ -364,6 +364,74 @@ test_missing_report() {
   assert_eq 2 "$rc"
 }
 
+s7_remote() {
+  git -C "$tmp/work/acme-repo" remote set-url origin "${1:-git@github.com:quillmart/sample-java-pg.git}"
+}
+
+s4_pin='git+https://github.com/abrose/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c'
+
+test_tech_part_of_repo_name_passes() {
+  s7_remote
+  run_check 'Java (JDK) with Maven'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_repo_name_with_tech_part_still_flagged() {
+  s7_remote
+  run_check 'The sample-java-pg build fails.'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF sample-java-pg || fail "no sample-java-pg in [$out]"
+}
+
+test_org_still_flagged_with_tech_repo() {
+  s7_remote
+  run_check 'The org quillmart owns it.'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+}
+
+test_other_part_still_flagged() {
+  s7_remote git@github.com:quillmart/ledger-java.git
+  run_check 'The ledger fails.'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF ledger || fail "no ledger in [$out]"
+}
+
+test_public_pin_passes() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  run_check "kits: $s4_pin and docker.io/docker/sbx-kit-node:1.2_rc-3"
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_foreign_pin_flagged() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  run_check 'git+https://github.com/quillmart/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+}
+
+test_git_suffix_dropped() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  run_check 'The sample-node build fails.'
+  assert_eq 1 "$rc"
+  assert_eq sample-node "$out"
+}
+
+test_list_comment_and_case() {
+  mkdir -p "$tmp/copy/bin" "$tmp/copy/lib"
+  cp "$root/bin/sbx-report-check" "$tmp/copy/bin/"
+  cp "$root/lib/"* "$tmp/copy/lib/"
+  printf '# ledger\n' >>"$tmp/copy/lib/public-words.txt"
+  s7_remote git@github.com:quillmart/ledger-java.git
+  check=$tmp/copy/bin/sbx-report-check
+  run_check 'The ledger fails.'
+  assert_eq 1 "$rc"
+  run_check 'JAVA is on it.'
+  assert_eq 0 "$rc"
+}
+
 out_file=$(mktemp)
 passed=0
 total=0

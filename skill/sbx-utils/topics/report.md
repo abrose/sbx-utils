@@ -39,6 +39,11 @@ A placeholder is `<kind>` or `<kind>-<letter>` in angle brackets, and its kind c
 `route`, `sha`, `version`, `layer`, `instance`, `kit`, `n`. `sbx-report-check` checks any other `<...>` as plain
 words, so a project word in angle brackets is still found.
 
+`sbx-report-check` also ignores public catalog pins (`git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<sha>`,
+`docker.io/docker/sbx-kit-<name>:<tag>`), and a piece of a project word that names a public technology: `java` in a
+repo named `sample-java-pg`. The list is `lib/public-words.txt`. A technology word the report must name (the layer of a
+missing kit) passes only when it is on that list; every other word stays a project word.
+
 - Project facts: the project, the client, repo, host, service, database and secret names, the namespace, ports, the
   GitHub owner of the repos (`<org-a>`), user names (`<user-a>`), paths. A path becomes
   `<path-a>/<project>/...`, `<repo-a>/...`, or `~/...`.
