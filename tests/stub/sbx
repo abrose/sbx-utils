@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The sandboxes the stub knows: env create adds one, env rm removes it, ls lists them (not logged).
+sandboxes=${STUB_SANDBOXES:?}
+
+name_arg() {
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --name ]; then
+      echo "$2"
+      return
+    fi
+    shift
+  done
+}
+
+if [ "$1" = ls ]; then
+  echo "SANDBOX   AGENT   STATUS"
+  cat "$sandboxes"
+  exit 0
+fi
+
+# template ls (not logged) prints the JSON list in $STUB_TEMPLATES, whatever its flags.
+if [ "$1 ${2:-}" = "template ls" ]; then
+  cat "${STUB_TEMPLATES:?}"
+  exit 0
+fi
+
+printf '%s\n' "$*" >>"$STUB_LOG"
+
+case "$1 ${2:-}" in
+  "env create")
+    rc=${STUB_CREATE_RC:-0}
+    [ "$rc" -ne 0 ] || name_arg "$@" >>"$sandboxes"
+    exit "$rc"
+    ;;
+  "env rm")
+    rc=${STUB_RM_RC:-0}
+    if [ "$rc" -eq 0 ]; then
+      n=$(name_arg "$@")
+      grep -vxF -- "$n" "$sandboxes" >"$sandboxes.tmp" || true
+      mv "$sandboxes.tmp" "$sandboxes"
+    fi
+    exit "$rc"
+    ;;
+  "template save") exit "${STUB_SAVE_RC:-0}" ;;
+esac
+
+if [ "$1" = exec ]; then
+  [ -n "${STUB_EXEC_OUT:-}" ] && printf '%s\n' "$STUB_EXEC_OUT"
+  exit "${STUB_EXEC_RC:-0}"
+fi

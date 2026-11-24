@@ -1,0 +1,23 @@
+# A minimal sbx-stack project. Start a task with: sbx-task new <project> <task> [branch]
+# sbx-task passes task, branch and portBase, and portN = portBase + N for each portN declared here.
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+  port0: {required: true}
+kits:
+  - docker.io/docker/sbx-kit-claude:latest # the base image decides the Claude Code version, not this tag
+workspace: ./workspace
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+ports:
+  - sandbox: 8080
+    host: ${{ env.args.port0 }}
+sandboxOptions:
+  # The base image: build.sh in sbx-stack-base builds it and loads it into sbx as a template.
+  template: sbx-stack-base:0
+  pullPolicy: never
+  skills: "off"

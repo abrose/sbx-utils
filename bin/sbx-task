@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+state=${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}
+projects=${SBX_PROJECTS:-$HOME/workspace/docker-sbx/sbx-projects}
+tasks=$state/tasks
+ports=$state/ports
+name_re='^[a-z0-9][a-z0-9-]{0,40}$'
+
+usage() {
+  cat >&2 <<'EOF'
+usage: sbx-task new [--yes] <project> <task> [branch]
+       sbx-task run <task>
+       sbx-task ls
+       sbx-task rm [--force] [--yes] <task>
+       sbx-task template [--yes] <project>
+
+--yes    pass --force to sbx env: only for project files without secrets or host commands
+--force  rm without the unpushed-work check
+
+template saves a fresh task of <project> as the template sbx-stack-<project>:latest;
+new tasks of <project> start from it. new warns when the base of <project> changed after that.
+EOF
+  exit 2
+}
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+project_file() {
+  echo "$projects/$1/sbxenv.yaml"
+}
+
+load() {
+  [[ $1 =~ $name_re ]] && [ -f "$tasks/$1.env" ] || die "no task: $1"
+  # shellcheck disable=SC1090
+  . "$tasks/$1.env"
+  task=$1
+}
+
+env_args() {
+  local file declared n
+  file=$(project_file "$PROJECT")
+  declared=$(yq -r '.args // {} | keys | .[]' "$file")
+  args=(--name "$task" --env-arg "task=$task" --env-arg "branch=$BRANCH" --env-arg "portBase=$PORT_BASE")
+  for n in 0 1 2 3 4 5 6 7 8 9; do
+    if grep -qx "port$n" <<<"$declared"; then
+      args+=(--env-arg "port$n=$((PORT_BASE + n))")
+    fi
+  done
+  files=("$file")
+  [ -z "${OVERLAY:-}" ] || files+=("$OVERLAY")
+}
+
+overlay_file() {
+  echo "$state/templates/$1.yaml"
+}
+
+# The record of the base that a project's template was saved from, "<template> <id>". It stays out of the overlay,
+# so no value from a project file reaches the YAML that sbx reads.
+base_file() {
+  echo "$state/templates/$1.base"
+}
+
+# The base template that a project file names, as "<template> <id>" with the id from sbx's template list; nothing
+# when the file names no template.
+base_of() {
+  local ref list id
+  ref=$(yq -r '.sandboxOptions.template // ""' "$(project_file "$1")") || return 1
+  [ -n "$ref" ] || return 0
+  list=$(sbx template ls --json) || return 1
+  id=$(jq -r --arg r "$ref" \
+    '[.[] | select(.repository + ":" + .tag | . == $r or . == "docker.io/library/" + $r) | .id][0] // ""' \
+    <<<"$list") || return 1
+  echo "$ref $id"
+}
+
+# A task from a project template runs the base that the template was saved from: warn when the base changed after
+# that (a rebuild of sbx-stack-base, or another base in the project file). When sbx cannot list its templates, the
+# create has worked already, and the check stays quiet.
+warn_old_base() {
+  local saved="" now file
+  file=$(base_file "$PROJECT")
+  [ ! -f "$file" ] || saved=$(<"$file")
+  now=$(base_of "$PROJECT") || return 0
+  [ "$saved" = "$now" ] ||
+    echo "sbx-task: the base of project $PROJECT changed after its template was saved, so $task starts from the old base. Run 'sbx-task template $PROJECT' to save the template again." >&2
+}
+
+claim_port() {
+  local n base
+  for ((n = 0; n <= 998; n++)); do
+    base=$((30000 + 10 * n))
+    if (set -C && echo "$1" >"$ports/$base") 2>/dev/null; then
+      echo "$base"
+      return 0
+    fi
+  done
+  return 1
+}
+
+release() {
+  rm -f "$tasks/$task.env"
+  [ -z "${PORT_BASE:-}" ] || rm -f "$ports/$PORT_BASE"
+}
+
+sandboxes() {
+  sbx ls | awk 'NR > 1 {print $1}'
+}
+
+has_sandbox() {
+  local list
+  list=$(sandboxes) || die "cannot list sandboxes (sbx ls failed)"
+  grep -qxF -- "$1" <<<"$list"
+}
+
+# --yes skips the owner's approval in sbx. It is allowed only for files whose top-level keys are all known to run
+# nothing on the Mac: no secrets, no lifecycle, no unknown key, no YAML merge key.
+yes_keys=' schemaVersion agent args kits workspace env ports sandboxOptions '
+guard_yes() {
+  local keys k
+  keys=$(yq -r 'keys | .[]' "$1") || die "cannot read project file: $1"
+  for k in $keys; do
+    case $yes_keys in
+      *" $k "*) ;;
+      *) die "$1 has the key '$k' (host commands, secrets or unknown): run sbx-task without --yes in a terminal, so sbx asks the owner" ;;
+    esac
+  done
+}
+
+cmd_new() {
+  local yes=0 project branch file sbx_force=()
+  if [ "${1:-}" = --yes ]; then
+    yes=1
+    shift
+  fi
+  [ $# -ge 2 ] && [ $# -le 3 ] || usage
+  project=$1
+  task=$2
+  branch=${3:-$2}
+  [[ $task =~ $name_re ]] || {
+    echo "bad task name: '$task' (lower case letters, digits and '-', up to 41, not starting with '-')" >&2
+    exit 2
+  }
+  [[ $project =~ $name_re ]] || die "bad project name: $project"
+  file=$(project_file "$project")
+  [ -f "$file" ] || die "no project file: $file"
+  yq -r '.args // {} | keys | .[]' "$file" >/dev/null 2>&1 || die "cannot read project file: $file"
+  [ "$yes" -eq 0 ] || guard_yes "$file"
+  [ ! -e "$tasks/$task.env" ] || die "task exists: $task"
+  ! has_sandbox "$task" || die "sandbox exists: $task (not a task of sbx-task); pick another name"
+  mkdir -p "$tasks" "$ports"
+  (set -C && : >"$tasks/$task.env") 2>/dev/null || die "task exists: $task"
+  PORT_BASE=
+  trap release EXIT
+  trap 'exit 130' INT TERM
+  PROJECT=$project
+  BRANCH=$branch
+  PORT_BASE=$(claim_port "$task") || {
+    rm -f "$tasks/$task.env"
+    die "no free port block"
+  }
+  OVERLAY=$(overlay_file "$project")
+  [ "$no_overlay" -eq 0 ] && [ -f "$OVERLAY" ] || OVERLAY=
+  [ "$yes" -eq 0 ] || [ -z "$OVERLAY" ] || guard_yes "$OVERLAY"
+  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\n' "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" >"$tasks/$task.env"
+  env_args
+  [ "$yes" -eq 0 ] || sbx_force=(--force)
+  if ! sbx env create "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}"; then
+    release
+    die "sbx env create failed for $task; its port block is free again"
+  fi
+  trap - EXIT INT TERM
+  [ -z "$OVERLAY" ] || warn_old_base
+}
+
+cmd_run() {
+  [ $# -eq 1 ] || usage
+  load "$1"
+  env_args
+  exec sbx env run "${args[@]}" "${files[@]}"
+}
+
+cmd_ls() {
+  local f
+  [ $# -eq 0 ] || usage
+  for f in "$tasks"/*.env; do
+    [ -e "$f" ] || continue
+    (
+      # shellcheck disable=SC1090
+      . "$f"
+      echo "$(basename "$f" .env) $PROJECT $BRANCH $PORT_BASE"
+    )
+  done
+}
+
+cmd_rm() {
+  local force=0 yes=0 out rc=0 sbx_force=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --force) force=1 ;;
+      --yes) yes=1 ;;
+      -*) usage ;;
+      *) break ;;
+    esac
+    shift
+  done
+  [ $# -eq 1 ] || usage
+  load "$1"
+  if ! has_sandbox "$task"; then
+    release
+    echo "no sandbox $task; its state is released"
+    return 0
+  fi
+  [ "$yes" -eq 0 ] || guard_yes "$(project_file "$PROJECT")"
+  [ "$yes" -eq 0 ] || [ -z "${OVERLAY:-}" ] || guard_yes "$OVERLAY"
+  if [ "$force" -eq 0 ]; then
+    out=$(sbx exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" 2>&1) || rc=$?
+    if [ "$rc" -eq 1 ] && [ -n "$out" ]; then
+      printf '%s\n' "$out"
+      exit 1
+    fi
+    [ "$rc" -eq 0 ] || die "cannot check $task for unpushed work (sbx exec exit $rc); 'sbx-task rm --force' skips the check"
+  fi
+  env_args
+  [ "$yes" -eq 0 ] || sbx_force=(--force)
+  sbx env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"
+  release
+}
+
+# The kit install hooks finish before `sbx env create` returns, so the task is ready to save when cmd_new returns.
+cmd_template() {
+  local yes=() project tag base rc=0
+  if [ "${1:-}" = --yes ]; then
+    yes=(--yes)
+    shift
+  fi
+  [ $# -eq 1 ] || usage
+  project=$1
+  [[ tpl-$project =~ $name_re ]] || die "bad project name for a template: $project"
+  tag=sbx-stack-$project:latest
+  no_overlay=1
+  cmd_new ${yes[@]+"${yes[@]}"} "$project" "tpl-$project"
+  sbx stop "$task" && sbx template save "$task" "$tag" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    base=$(base_of "$project") || rc=$?
+  fi
+  if [ "$rc" -eq 0 ]; then
+    mkdir -p "$state/templates"
+    printf '%s\n' "$base" >"$(base_file "$project")"
+    printf 'sandboxOptions:\n  template: %s\n  pullPolicy: never\n' "$tag" >"$(overlay_file "$project")"
+  fi
+  cmd_rm --force ${yes[@]+"${yes[@]}"} "$task"
+  [ "$rc" -eq 0 ] || die "template for $project failed (exit $rc); no overlay written"
+  echo "saved $tag; new tasks of $project start from it"
+}
+
+no_overlay=0
+[ $# -ge 1 ] || usage
+cmd=$1
+shift
+case $cmd in
+  new) cmd_new "$@" ;;
+  run) cmd_run "$@" ;;
+  ls) cmd_ls "$@" ;;
+  rm) cmd_rm "$@" ;;
+  template) cmd_template "$@" ;;
+  *) usage ;;
+esac

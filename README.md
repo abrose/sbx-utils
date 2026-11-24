@@ -1,0 +1,52 @@
+# sbx-utils
+
+A skill and tools that put a project on Docker Sandboxes (sbx). Today it holds `sbx-task`, which starts, attaches to
+and removes one sandbox per task of a project.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `bin/sbx-task` | The task tool: new, run, ls, rm, template |
+| `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
+| `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
+| `tests/stub/sbx` | The stub `sbx` the tests put on the path |
+| `tests/e2e.sh` | End-to-end test against real sandboxes |
+| `examples/hello/sbxenv.yaml` | A small project file |
+
+## Start a task
+
+```bash
+sbx-task new <project> <task> [branch]     # reads $SBX_PROJECTS/<project>/sbxenv.yaml
+sbx-task run <task>                        # attach to the agent
+sbx-task ls
+sbx-task rm <task>                         # refuses while the workspace has unpushed work
+sbx-task template <project>                # save a fresh task as sbx-stack-<project>:latest
+```
+
+`SBX_PROJECTS` defaults to `~/workspace/docker-sbx/sbx-projects`, the state (tasks, port blocks, template overlays)
+to `~/.local/state/sbx-stack`. Each task gets a block of 10 Mac ports from 30000 up; a project file maps them with
+`host: "${{ env.args.port0 }}"`.
+
+`--yes` passes `--force` to `sbx env`. `sbx-task` refuses it when the project file or the template overlay has
+`secrets` or `lifecycle`: run those without `--yes` in a terminal, so sbx asks the owner before it runs a host command.
+
+`new` refuses a name that sbx already uses. `rm` releases the state of a task whose sandbox is gone, without a call to
+`sbx env`.
+
+After `sbx-task template <project>`, `new` adds the overlay `<state>/templates/<project>.yaml`
+(`sandboxOptions.template` and `pullPolicy: never`), so new tasks start from the saved VM disk. The overlay comes after
+the project file and wins.
+
+## Tests
+
+```bash
+bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
+shellcheck -x bin/sbx-task lib/unpushed.sh tests/*.sh tests/stub/sbx
+```
+
+`tests/e2e.sh` creates real sandboxes. Run it only on purpose.
+
+## License
+
+MIT, see `LICENSE`.

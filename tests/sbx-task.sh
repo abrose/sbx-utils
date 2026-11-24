@@ -1,0 +1,478 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+sbx_task=$root/bin/sbx-task
+orig_path=$PATH
+
+fail() {
+  printf '  %s\n' "$*" >&2
+  return 1
+}
+
+assert_eq() {
+  [ "$1" = "$2" ] || fail "expected [$1], got [$2]"
+}
+
+assert_log_has() {
+  grep -qxF -- "$1" "$STUB_LOG" || fail "stub log lacks [$1]; it has: $(cat "$STUB_LOG")"
+}
+
+assert_log_lacks() {
+  ! grep -q -- "$1" "$STUB_LOG" || fail "stub log has [$1]"
+}
+
+setup() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  export SBX_STACK_STATE=$tmp/state SBX_PROJECTS=$tmp/projects STUB_LOG=$tmp/stub.log STUB_SANDBOXES=$tmp/sandboxes
+  export STUB_TEMPLATES=$tmp/templates.json
+  export PATH=$root/tests/stub:$orig_path
+  unset STUB_EXEC_OUT STUB_EXEC_RC STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC
+  : >"$STUB_LOG"
+  : >"$STUB_SANDBOXES"
+  printf '[]\n' >"$STUB_TEMPLATES"
+  mkdir -p "$SBX_PROJECTS/demo" "$SBX_PROJECTS/ports"
+  cat >"$SBX_PROJECTS/demo/sbxenv.yaml" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+EOF
+  cat >"$SBX_PROJECTS/ports/sbxenv.yaml" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+  port0: {required: true}
+  port2: {required: true}
+EOF
+}
+
+test_new_calls_sbx_env() {
+  "$sbx_task" new --yes demo t1
+  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_new_passes_branch() {
+  "$sbx_task" new --yes demo t1 feature/x
+  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=feature/x --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_new_passes_declared_ports() {
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" new --yes ports t2
+  assert_log_has "env create --name t2 --env-arg task=t2 --env-arg branch=t2 --env-arg portBase=30010 --env-arg port0=30010 --env-arg port2=30012 --force $SBX_PROJECTS/ports/sbxenv.yaml"
+}
+
+test_new_without_yes_does_not_force() {
+  "$sbx_task" new demo t1
+  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_new_refuses_bad_name() {
+  local name rc
+  for name in Bad_Name -x "" a.b "$(printf 'a%.0s' {1..42})"; do
+    rc=0
+    "$sbx_task" new --yes demo "$name" 2>/dev/null || rc=$?
+    assert_eq 2 "$rc"
+  done
+  assert_eq "" "$(cat "$STUB_LOG")"
+  assert_eq "" "$(ls -A "$SBX_STACK_STATE/tasks" 2>/dev/null)"
+}
+
+test_new_refuses_existing_task() {
+  local rc=0
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" new --yes demo t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq 1 "$(grep -c '^env create' "$STUB_LOG")"
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_ports_reused_after_rm() {
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" new --yes demo t2
+  "$sbx_task" rm --yes t1
+  "$sbx_task" new --yes demo t3
+  assert_eq "t2 demo t2 30010
+t3 demo t3 30000" "$("$sbx_task" ls)"
+}
+
+test_new_cleans_state_on_failure() {
+  local rc=0
+  export STUB_CREATE_RC=1
+  "$sbx_task" new --yes demo t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "" "$("$sbx_task" ls)"
+  unset STUB_CREATE_RC
+  "$sbx_task" new --yes demo t2
+  assert_eq "t2 demo t2 30000" "$("$sbx_task" ls)"
+}
+
+test_unknown_project() {
+  local rc=0 err
+  err=$("$sbx_task" new --yes nope t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "no project file: $SBX_PROJECTS/nope/sbxenv.yaml" "$err"
+  assert_eq "" "$("$sbx_task" ls)"
+}
+
+test_run_calls_sbx_env_run() {
+  "$sbx_task" new --yes demo t1 b1
+  "$sbx_task" run t1
+  assert_log_has "env run --name t1 --env-arg task=t1 --env-arg branch=b1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_rm_refuses_unpushed() {
+  local rc=0 out
+  "$sbx_task" new --yes demo t1
+  export STUB_EXEC_OUT='repo-a: no upstream' STUB_EXEC_RC=1
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "repo-a: no upstream" "$out"
+  assert_log_lacks "^env rm"
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_rm_refuses_when_check_cannot_run() {
+  local rc=0
+  "$sbx_task" new --yes demo t1
+  export STUB_EXEC_RC=125
+  "$sbx_task" rm --yes t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_log_lacks "^env rm"
+}
+
+test_rm_force() {
+  "$sbx_task" new --yes demo t1
+  export STUB_EXEC_OUT='repo-a: no upstream' STUB_EXEC_RC=1
+  "$sbx_task" rm --force --yes t1
+  assert_log_lacks "^exec"
+  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_eq "" "$("$sbx_task" ls)"
+}
+
+test_rm_without_yes_does_not_force_sbx() {
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" rm t1
+  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_rm_keeps_state_when_sbx_fails() {
+  local rc=0
+  "$sbx_task" new --yes demo t1
+  export STUB_RM_RC=1
+  "$sbx_task" rm --yes t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_rm_unknown_task() {
+  local rc=0 err
+  err=$("$sbx_task" rm --yes nope 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "no task: nope" "$err"
+  assert_eq "" "$(cat "$STUB_LOG")"
+}
+
+no_state() {
+  assert_eq "" "$("$sbx_task" ls)"
+  [ -z "$(ls -A "$SBX_STACK_STATE/ports" 2>/dev/null)" ] || fail "a port block is still claimed"
+}
+
+test_new_broken_project_file_leaves_no_state() {
+  local rc=0
+  mkdir -p "$SBX_PROJECTS/bad"
+  printf 'args: [unclosed\n' >"$SBX_PROJECTS/bad/sbxenv.yaml"
+  "$sbx_task" new --yes bad t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  no_state
+  assert_log_lacks "^env create"
+}
+
+test_new_refuses_existing_sandbox() {
+  local rc=0 err
+  echo t1 >>"$STUB_SANDBOXES"
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "sandbox exists: t1 (not a task of sbx-task); pick another name" "$err"
+  no_state
+  assert_log_lacks "^env create"
+}
+
+test_rm_releases_task_without_sandbox() {
+  local out
+  "$sbx_task" new --yes demo t1
+  : >"$STUB_SANDBOXES"
+  rm "$SBX_PROJECTS/demo/sbxenv.yaml"
+  out=$("$sbx_task" rm t1 2>&1)
+  assert_eq "no sandbox t1; its state is released" "$out"
+  assert_log_lacks "^exec"
+  assert_log_lacks "^env rm"
+  no_state
+}
+
+host_project() {
+  mkdir -p "$SBX_PROJECTS/host"
+  cat >"$SBX_PROJECTS/host/sbxenv.yaml" <<EOF
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+$1
+EOF
+}
+
+test_new_yes_refuses_host_commands_and_secrets() {
+  local rc block
+  for block in $'lifecycle:\n  postCreate:\n    - command: echo hi' $'secrets:\n  gitlab:\n    command: echo x' \
+    $'future:\n  hostStep: echo x' $'env: &b\n  X: "1"\n<<: *b'; do
+    host_project "$block"
+    rc=0
+    "$sbx_task" new --yes host t1 2>/dev/null || rc=$?
+    assert_eq 1 "$rc"
+    no_state
+  done
+  assert_log_lacks "^env create"
+}
+
+test_rm_yes_refuses_host_commands() {
+  local rc=0
+  host_project $'lifecycle:\n  preRemove:\n    - command: echo bye'
+  "$sbx_task" new host t1
+  "$sbx_task" rm --yes t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_log_lacks "^env rm"
+  assert_eq "t1 host t1 30000" "$("$sbx_task" ls)"
+}
+
+tpl_args() {
+  echo "--name tpl-demo --env-arg task=tpl-demo --env-arg branch=tpl-demo --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_template_calls_save() {
+  "$sbx_task" template --yes demo >/dev/null
+  assert_eq "env create $(tpl_args)
+stop tpl-demo
+template save tpl-demo sbx-stack-demo:latest
+env rm $(tpl_args)" "$(cat "$STUB_LOG")"
+  assert_eq "sandboxOptions:
+  template: sbx-stack-demo:latest
+  pullPolicy: never" "$(cat "$SBX_STACK_STATE/templates/demo.yaml")"
+  assert_eq "" "$("$sbx_task" ls)"
+}
+
+test_new_uses_template_overlay() {
+  local overlay=$SBX_STACK_STATE/templates/demo.yaml
+  "$sbx_task" template --yes demo >/dev/null
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" rm --force --yes t1
+  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml $overlay"
+  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml $overlay"
+}
+
+test_template_builds_without_old_overlay() {
+  "$sbx_task" template --yes demo >/dev/null
+  : >"$STUB_LOG"
+  : >"$STUB_SANDBOXES"
+  "$sbx_task" template --yes demo >/dev/null
+  assert_log_has "env create $(tpl_args)"
+}
+
+test_template_save_failure_writes_no_overlay() {
+  local rc=0
+  export STUB_SAVE_RC=1
+  "$sbx_task" template --yes demo >/dev/null 2>&1 || rc=$?
+  assert_eq 1 "$rc"
+  [ ! -e "$SBX_STACK_STATE/templates/demo.yaml" ] || fail "overlay written"
+  assert_log_has "env rm $(tpl_args)"
+  assert_eq "" "$("$sbx_task" ls)"
+}
+
+# base_id <id>: the stub's template list holds sbx-stack-base:0 with this id.
+base_id() {
+  printf '[{"id": "%s", "repository": "docker.io/library/sbx-stack-base", "tag": "0"}]\n' "$1" >"$STUB_TEMPLATES"
+}
+
+# base_project <id>: the project "based" names the base template sbx-stack-base:0, loaded with this id.
+base_project() {
+  mkdir -p "$SBX_PROJECTS/based"
+  cat >"$SBX_PROJECTS/based/sbxenv.yaml" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+sandboxOptions:
+  template: sbx-stack-base:0
+  pullPolicy: never
+EOF
+  base_id "$1"
+}
+
+old_base_warning="sbx-task: the base of project based changed after its template was saved, so t1 starts from the old base. Run 'sbx-task template based' to save the template again."
+
+test_template_records_base() {
+  local err
+  base_project sha256:aaa
+  "$sbx_task" template --yes based >/dev/null
+  assert_eq "sbx-stack-base:0 sha256:aaa" "$(cat "$SBX_STACK_STATE/templates/based.base")"
+  err=$("$sbx_task" new --yes based t1 2>&1 >/dev/null)
+  assert_eq "" "$err"
+}
+
+test_new_warns_when_base_changed() {
+  local err
+  base_project sha256:aaa
+  "$sbx_task" template --yes based >/dev/null
+  base_id sha256:bbb
+  err=$("$sbx_task" new --yes based t1 2>&1 >/dev/null)
+  assert_eq "$old_base_warning" "$err"
+  assert_eq "t1 based t1 30000" "$("$sbx_task" ls)"
+}
+
+test_new_warns_for_overlay_without_base_record() {
+  local err
+  base_project sha256:aaa
+  mkdir -p "$SBX_STACK_STATE/templates"
+  printf 'sandboxOptions:\n  template: sbx-stack-based:latest\n  pullPolicy: never\n' \
+    >"$SBX_STACK_STATE/templates/based.yaml"
+  err=$("$sbx_task" new --yes based t1 2>&1 >/dev/null)
+  assert_eq "$old_base_warning" "$err"
+}
+
+test_template_overlay_holds_no_project_value() {
+  base_project sha256:aaa
+  cat >"$SBX_PROJECTS/based/sbxenv.yaml" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+sandboxOptions:
+  template: "sbx-stack-base:0\nlifecycle:\n  postCreate:\n    - command: echo hi"
+  pullPolicy: never
+EOF
+  "$sbx_task" template --yes based >/dev/null
+  assert_eq "sandboxOptions:
+  template: sbx-stack-based:latest
+  pullPolicy: never" "$(cat "$SBX_STACK_STATE/templates/based.yaml")"
+}
+
+test_new_yes_refuses_overlay_with_host_commands() {
+  local rc=0
+  mkdir -p "$SBX_STACK_STATE/templates"
+  printf 'sandboxOptions:\n  template: sbx-stack-demo:latest\nlifecycle:\n  postCreate:\n    - command: echo hi\n' \
+    >"$SBX_STACK_STATE/templates/demo.yaml"
+  "$sbx_task" new --yes demo t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  no_state
+  assert_log_lacks "^env create"
+}
+
+test_rm_yes_refuses_overlay_with_host_commands() {
+  local rc=0
+  "$sbx_task" template --yes demo >/dev/null
+  "$sbx_task" new --yes demo t1
+  printf 'lifecycle:\n  preRemove:\n    - command: echo bye\n' >>"$SBX_STACK_STATE/templates/demo.yaml"
+  "$sbx_task" rm --yes t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_log_lacks "^env rm --name t1 "
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+git_q() {
+  git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main "$@" >/dev/null 2>&1
+}
+
+unpushed_fixture() {
+  ws=$tmp/ws
+  mkdir -p "$ws"
+  git_q init --bare "$ws/remote.git"
+  git_q clone "$ws/remote.git" "$ws/clean"
+  git_q -C "$ws/clean" commit --allow-empty -m one
+  git_q -C "$ws/clean" push -u origin HEAD
+}
+
+unpushed() {
+  (cd "$ws" && sh "$root/lib/unpushed.sh")
+}
+
+test_unpushed_clean_and_bare_pass() {
+  local out
+  unpushed_fixture
+  out=$(unpushed 2>&1)
+  assert_eq "" "$out"
+}
+
+test_unpushed_dirty_tree() {
+  local rc=0 out
+  unpushed_fixture
+  touch "$ws/clean/new-file"
+  out=$(unpushed) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "clean: dirty tree" "$out"
+}
+
+test_unpushed_stash() {
+  unpushed_fixture
+  echo x >"$ws/clean/f"
+  git_q -C "$ws/clean" stash push -u
+  assert_eq "clean: stash" "$(unpushed || true)"
+}
+
+test_unpushed_no_upstream() {
+  unpushed_fixture
+  git_q -C "$ws/clean" switch -c feature
+  assert_eq "clean: branch feature has no upstream" "$(unpushed || true)"
+}
+
+test_unpushed_ahead() {
+  unpushed_fixture
+  git_q -C "$ws/clean" commit --allow-empty -m two
+  assert_eq "clean: branch main is ahead of origin/main" "$(unpushed || true)"
+}
+
+test_unpushed_nested_repo_and_workspace_repo() {
+  unpushed_fixture
+  git_q init "$ws/group/inner"
+  touch "$ws/group/inner/f"
+  assert_eq "group/inner: dirty tree" "$(unpushed || true)"
+  git_q init "$tmp/single"
+  touch "$tmp/single/f"
+  assert_eq "single: dirty tree" "$(cd "$tmp/single" && sh "$root/lib/unpushed.sh" || true)"
+}
+
+out=$(mktemp)
+passed=0
+total=0
+for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
+  total=$((total + 1))
+  set +e
+  (
+    set -e
+    setup
+    "$t"
+  ) >"$out" 2>&1
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then
+    passed=$((passed + 1))
+  else
+    echo "FAIL $t"
+    sed 's/^/  /' "$out"
+  fi
+done
+rm -f "$out"
+echo "$passed/$total passed"
+[ "$passed" -eq "$total" ]
