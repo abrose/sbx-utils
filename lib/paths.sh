@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 # Path helpers, sourced by bin/sbx-task. They read no global and set none.
 
-# norm_path <absolute path>: prints the path with ".", "..", double and trailing slashes resolved lexically.
-# The part that exists is then resolved with pwd -P, so a path below a symlink compares equal to its target.
+# norm_path <absolute path>: prints the physical path (pwd -P) of the part that exists, component by component, so a
+# link is followed before the ".." after it. The rest, which does not exist, is resolved lexically ("." and "..",
+# double and trailing slashes). Returns 2 and prints the link when a component is a link that points nowhere.
 norm_path() {
-  local rest=${1#/} seg stack="" existing tail="" phys
+  local rest=${1#/} seg cur="" lexical=0 next
   while [ -n "$rest" ]; do
     seg=${rest%%/*}
     if [ "$rest" = "$seg" ]; then
@@ -12,27 +13,45 @@ norm_path() {
     else
       rest=${rest#*/}
     fi
+    case $seg in "" | .) continue ;; esac
+    if [ "$lexical" -eq 0 ]; then
+      # While the path exists, the kernel's rules apply: a link is followed before the ".." after it.
+      if next=$(cd -P "$cur/$seg" 2>/dev/null && pwd -P); then
+        cur=${next%/}
+        continue
+      fi
+      if [ -L "$cur/$seg" ] && [ ! -e "$cur/$seg" ]; then
+        echo "$cur/$seg"
+        return 2
+      fi
+      lexical=1
+    fi
     case $seg in
-      "" | .) ;;
-      ..) stack=${stack%/*} ;;
-      *) stack=$stack/$seg ;;
+      ..) cur=${cur%/*} ;;
+      *) cur=$cur/$seg ;;
     esac
   done
-  existing=${stack:-/}
-  while [ ! -d "$existing" ] && [ "$existing" != / ]; do
-    tail=/${existing##*/}$tail
-    existing=${existing%/*}
-    [ -n "$existing" ] || existing=/
-  done
-  phys=$(cd "$existing" && pwd -P) || return 1
-  phys=${phys%/}$tail
-  echo "${phys:-/}"
+  echo "${cur:-/}"
 }
 
-# workspace_of <project file>: prints the workspace as written: .workspace when it is a string, else .workspace.path,
-# else nothing.
+# workspace_of <project file>: prints the workspace as written: .workspace when it is a plain string, else
+# .workspace.path when that is a plain string; prints nothing and returns 0 when there is no workspace.
+# Returns 3 for any other shape (alias, custom tag, list, map without a plain path, empty string): the caller refuses.
 workspace_of() {
-  yq -r '.workspace | (select(tag == "!!str") // .path) // ""' "$1"
+  local kind ptag value
+  kind=$(yq -r '.workspace | tag' "$1") || return 3
+  case $kind in
+    '!!null') return 0 ;;
+    '!!str') value=$(yq -r '.workspace' "$1") || return 3 ;;
+    '!!map')
+      ptag=$(yq -r '.workspace.path | tag' "$1") || return 3
+      [ "$ptag" = '!!str' ] || return 3
+      value=$(yq -r '.workspace.path' "$1") || return 3
+      ;;
+    *) return 3 ;;
+  esac
+  [ -n "$value" ] || return 3
+  echo "$value"
 }
 
 # overlaps <a> <b>: status 0 when the two normalized absolute paths are equal or one is below the other.

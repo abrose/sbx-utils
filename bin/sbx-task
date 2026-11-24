@@ -175,15 +175,20 @@ guard_yes() {
 # Refuses a project file whose workspace is the project folder, below it or above it: the folder holds the project
 # file and the secrets setup, and a task must not mount or clone them.
 check_workspace() {
-  local file=$1 dir ws abs
-  ws=$(workspace_of "$file") || die "cannot read project file: $file"
+  local file=$1 dir ws abs rc=0
+  ws=$(workspace_of "$file") || die "$file: cannot read the workspace; write it as a plain path"
   [ -n "$ws" ] || return 0
+  # sbx expands expressions itself; this check cannot.
+  # shellcheck disable=SC2016
+  case $ws in *'${{'*) die "$file: the workspace $ws uses an expression; write a plain path" ;; esac
   dir=$(norm_path "$(project_dir "$2")") || die "cannot resolve the project folder of $2"
   case $ws in
     /*) abs=$ws ;;
     *) abs=$dir/$ws ;;
   esac
-  abs=$(norm_path "$abs") || die "$file: cannot resolve the workspace $ws"
+  abs=$(norm_path "$abs") || rc=$?
+  [ "$rc" -ne 2 ] || die "$file: the workspace $ws goes through a broken link ($abs)"
+  [ "$rc" -eq 0 ] || die "$file: cannot resolve the workspace $ws"
   ! overlaps "$abs" "$dir" ||
     die "$file: the workspace $ws overlaps the project folder $dir; keep repos outside the project folder"
 }

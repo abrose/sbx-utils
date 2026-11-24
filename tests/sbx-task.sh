@@ -585,7 +585,8 @@ test_workspace_message() {
   assert_eq "$SBX_PROJECTS/demo/sbxenv.yaml: the workspace ./ws overlaps the project folder $(cd "$SBX_PROJECTS/demo" && pwd -P); keep repos outside the project folder" "$err"
 }
 
-test_paths_helpers() {
+test_paths_helpers() (
+  # A subshell, so the functions do not leak into the other tests.
   # shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
   . "$root/lib/paths.sh"
   assert_eq "/nope/a/c" "$(norm_path /nope//a/./b/../c/)"
@@ -603,6 +604,65 @@ test_paths_helpers() {
   printf 'agent: a\n' >"$tmp/n.yaml"
   assert_eq "x y" "$(workspace_of "$tmp/s.yaml") $(workspace_of "$tmp/m.yaml")"
   assert_eq "" "$(workspace_of "$tmp/n.yaml")"
+  # A link is followed before the ".." after it: out/link -> real/sub, so out/link/.. is real.
+  mkdir -p "$tmp/real/sub" "$tmp/out" && ln -s "$tmp/real/sub" "$tmp/out/link"
+  assert_eq "$(cd "$tmp/real" && pwd -P)" "$(norm_path "$tmp/out/link/..")"
+  assert_eq "$(cd "$tmp/real" && pwd -P)/new" "$(norm_path "$tmp/out/link/../new")"
+  ln -s "$tmp/real/nothere" "$tmp/out/dang"
+  rc=0
+  got=$(norm_path "$tmp/out/dang/x") || rc=$?
+  assert_eq 2 "$rc"
+  assert_eq "$(cd "$tmp/out" && pwd -P)/dang" "$got"
+)
+
+test_workspace_link_dotdot_refused() {
+  mkdir -p "$SBX_PROJECTS/demo/sub" "$tmp/out"
+  ln -s "$SBX_PROJECTS/demo/sub" "$tmp/out/link"
+  refused_workspace "$tmp/out/link/.."
+}
+
+test_workspace_dangling_link_refused() {
+  local rc=0 err
+  mkdir -p "$tmp/out"
+  ln -s "$SBX_PROJECTS/demo/nothere" "$tmp/out/dang"
+  set_workspace "$tmp/out/dang"
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"goes through a broken link ($(cd "$tmp/out" && pwd -P)/dang)"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+# unreadable_workspace <yaml lines> <message part>: new refuses a workspace it cannot check.
+unreadable_workspace() {
+  local rc=0 err
+  printf '%s\n' "$1" >>"$SBX_PROJECTS/demo/sbxenv.yaml"
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"$2"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+test_workspace_alias_refused() {
+  unreadable_workspace $'x-ws: &ws ./inside\nworkspace: *ws' "cannot read the workspace; write it as a plain path"
+}
+
+test_workspace_tag_refused() {
+  unreadable_workspace 'workspace: !custom ../x' "cannot read the workspace; write it as a plain path"
+}
+
+test_workspace_list_refused() {
+  unreadable_workspace 'workspace: [./ws]' "cannot read the workspace; write it as a plain path"
+}
+
+test_workspace_map_without_path_refused() {
+  unreadable_workspace 'workspace: {clone: true}' "cannot read the workspace; write it as a plain path"
+}
+
+# shellcheck disable=SC2016
+test_workspace_expression_refused() {
+  unreadable_workspace 'workspace: ${{ env.args.ws }}' "uses an expression; write a plain path"
 }
 
 test_workspace_sibling_ok() {
