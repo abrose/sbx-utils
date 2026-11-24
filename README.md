@@ -11,10 +11,31 @@ and removes one sandbox per task of a project.
 | `bin/sbx-report-check` | The report check: prints the project words a report still holds |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `lib/paths.sh` | Path helpers: `norm_path`, `workspace_of`, `overlaps` |
+| `install.sh` | The installer: checks the prerequisites, links the tools and the skill |
+| `tests/install.sh` | Offline tests of `install.sh`, in a temp HOME |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
 | `tests/stub/sbx`, `tests/stub/sbx-instance` | The stubs of `sbx` and `sbx-instance` the tests put on the path |
 | `tests/e2e.sh` | End-to-end test against real sandboxes |
 | `examples/hello/sbxenv.yaml` | A small project file |
+
+## Install
+
+```bash
+git clone <repo> sbx-utils && cd sbx-utils
+./install.sh --skills <claude config folder>
+```
+
+`install.sh` links `sbx-task` and `sbx-report-check` into `~/.local/bin` (or `SBX_UTILS_BIN`), and with `--skills` the
+skill into `<claude config folder>/skills/sbx-utils`. To update, run `git pull`: the links point into the clone. To
+remove, delete the links.
+
+It installs no tool. It checks first and reports every missing part, and it links nothing when one is missing:
+
+- `yq`, `jq`, `git`, `gitleaks`, `shellcheck`
+- `sbx-instance` and `sbx-broker` on the PATH
+- the first `sbx` on the PATH is the wrapper of `sbx-instances` (`sbx-instances/bin/sbx`)
+
+A file or link of another install at a target path is refused and left as it is.
 
 ## Start a task
 
@@ -81,7 +102,8 @@ path (the report is not checked against an unknown repo).
 ```bash
 bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
 bash tests/sbx-report-check.sh
-shellcheck -x bin/* lib/*.sh tests/*.sh tests/stub/sbx
+bash tests/install.sh
+shellcheck -x install.sh bin/* lib/*.sh tests/*.sh tests/stub/sbx
 ```
 
 `tests/e2e.sh` creates real sandboxes. Run it only on purpose. It needs the base template that `examples/hello` names

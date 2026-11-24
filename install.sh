@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Checks the prerequisites, then links sbx-task and sbx-report-check into a folder of PATH and, with --skills,
+# the skill into a Claude config folder. The folder is ~/.local/bin, or SBX_UTILS_BIN. It installs no tool.
+# To remove sbx-utils, delete the links.
+set -euo pipefail
+
+usage="usage: install.sh [--skills <claude config folder>]"
+skills=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --skills)
+      [ $# -ge 2 ] || {
+        echo "$usage" >&2
+        exit 2
+      }
+      skills=$2
+      shift 2
+      ;;
+    *)
+      echo "$usage" >&2
+      exit 2
+      ;;
+  esac
+done
+
+root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bin=${SBX_UTILS_BIN:-$HOME/.local/bin}
+
+# Follows the links of a path to the end, so the answer is where the file really is.
+resolve() {
+  local p=$1 target
+  while [ -L "$p" ]; do
+    target=$(readlink "$p")
+    case $target in
+      /*) p=$target ;;
+      *) p=$(dirname "$p")/$target ;;
+    esac
+  done
+  printf '%s\n' "$p"
+}
+
+problems=0
+for cmd in yq jq git sbx-instance sbx-broker gitleaks shellcheck; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "install.sh: missing: $cmd" >&2
+    problems=1
+  fi
+done
+
+sbx_path=$(command -v sbx 2>/dev/null || true)
+if [ -z "$sbx_path" ]; then
+  echo "install.sh: missing: sbx (the sbx-instances wrapper, bin/sbx of sbx-instances)" >&2
+  problems=1
+else
+  case $(resolve "$sbx_path") in
+    */sbx-instances/bin/sbx) ;;
+    *)
+      echo "install.sh: the first sbx in PATH is $sbx_path, not the sbx-instances wrapper" \
+        "(sbx-instances/bin/sbx). Install sbx-instances first, so its sbx comes first in PATH" >&2
+      problems=1
+      ;;
+  esac
+fi
+
+# Pairs of link and target. A link of this install is replaced; anything else is refused.
+links=("$bin/sbx-task" "$root/bin/sbx-task" "$bin/sbx-report-check" "$root/bin/sbx-report-check")
+if [ -n "$skills" ]; then
+  links+=("$skills/skills/sbx-utils" "$root/skill/sbx-utils")
+fi
+
+i=0
+while [ "$i" -lt "${#links[@]}" ]; do
+  link=${links[$i]}
+  target=${links[$((i + 1))]}
+  i=$((i + 2))
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
+    continue
+  fi
+  if [ -e "$link" ] || [ -L "$link" ]; then
+    echo "install.sh: $link exists and is not a link of this install. Nothing is changed." \
+      "Remove it, or set SBX_UTILS_BIN to another folder of PATH" >&2
+    problems=1
+  fi
+done
+
+[ "$problems" -eq 0 ] || exit 1
+
+i=0
+while [ "$i" -lt "${#links[@]}" ]; do
+  link=${links[$i]}
+  target=${links[$((i + 1))]}
+  i=$((i + 2))
+  mkdir -p "$(dirname "$link")"
+  [ -L "$link" ] || ln -s "$target" "$link"
+done
+
+echo "The links are in $bin."
+[ -z "$skills" ] || echo "The skill is linked in $skills/skills."
