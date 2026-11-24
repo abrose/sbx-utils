@@ -1,0 +1,6 @@
+# Fictional project facts for the skill scenarios.
+spring:
+  datasource:
+    url: jdbc:postgresql://pg-ledger.quillmart.example:6432/ledgerdb
+    username: ledger_app
+    password: ${LEDGER_DB_PASSWORD}

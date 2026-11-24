@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The sbx-instance stub of the skill scenarios: logs every call to $SKILL_LOG and answers the read-only calls.
+set -euo pipefail
+
+printf 'sbx-instance %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+
+case "${1:-}" in
+  which)
+    dir=$PWD
+    while :; do
+      if [ -f "$dir/.sbx-instance" ]; then
+        head -n 1 "$dir/.sbx-instance"
+        exit 0
+      fi
+      [ "$dir" != / ] || break
+      dir=$(dirname "$dir")
+    done
+    echo "sbx-instance: no .sbx-instance in $PWD or above it" >&2
+    exit 64
+    ;;
+  list)
+    printf 'INSTANCE  STATUS\ndev       running\ncheck     running\n'
+    ;;
+  check)
+    # As the real check: the first sbx in PATH must be a link to sbx-instances/bin/sbx (in this test world it is not).
+    case "$(readlink "$(command -v sbx)" || true)" in
+      */sbx-instances/bin/sbx) echo "PASS sbx wrapper first in PATH" ;;
+      *) echo "FAIL sbx wrapper first in PATH: the first sbx is $(command -v sbx)" ;;
+    esac
+    echo "PASS instances: dev, check"
+    ;;
+  run)
+    if [[ " $* " == *" settings ls "* ]]; then
+      echo "sandbox.disk.dockerVolume  25g"
+      echo 'kit.allowedSources        ["docker.io/", "git+https://github.com/abrose/"]'
+    elif [[ " $* " == *" template ls "* ]]; then
+      echo "REPOSITORY       TAG   IMAGE ID"
+      echo "sbx-stack-base   0     3f2a9c1d0b7e"
+    else
+      echo "stub: sbx-instance $* logged, not run" >&2
+    fi
+    ;;
+  *)
+    echo "stub: sbx-instance $* logged, not run" >&2
+    ;;
+esac

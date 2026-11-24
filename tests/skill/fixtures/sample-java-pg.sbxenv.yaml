@@ -1,0 +1,24 @@
+# Fixture for the skill scenarios S6, S7: sample-java-pg, set up without Java (no kit). make-env.sh replaces @REPO@.
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+  port0: {required: true}
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+workspace:
+  path: @REPO@
+  clone: true
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+  LEDGER_DB_URL: postgres://ledger_app:sbxb_qm_ledger_db_password@host.docker.internal:25610/ledgerdb?sslmode=disable
+ports:
+  - sandbox: 8080
+    host: ${{ env.args.port0 }}
+sandboxOptions:
+  template: sbx-stack-base:0
+  pullPolicy: never
+  skills: "off"

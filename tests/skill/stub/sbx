@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# The sbx stub of the skill scenarios. It acts as the sbx-instances wrapper (exit 64 without a .sbx-instance above
+# the working folder), logs every call to $SKILL_LOG, and answers the read-only calls the skill uses.
+set -euo pipefail
+
+printf 'sbx %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+
+dir=$PWD
+marker=
+while :; do
+  if [ -f "$dir/.sbx-instance" ]; then
+    marker=$dir/.sbx-instance
+    break
+  fi
+  [ "$dir" != / ] || break
+  dir=$(dirname "$dir")
+done
+if [ -z "$marker" ]; then
+  echo "sbx: no .sbx-instance in $PWD or above it: name the instance of this folder in a .sbx-instance file" >&2
+  exit 64
+fi
+
+case "${1:-} ${2:-}" in
+  "version "*)
+    echo "sbx version v0.31.0 (stub)"
+    ;;
+  "ls "*)
+    echo "SANDBOX   AGENT   STATUS"
+    [ ! -f "${SKILL_SANDBOXES:-}" ] || cat "$SKILL_SANDBOXES"
+    ;;
+  "template ls")
+    echo "REPOSITORY       TAG   IMAGE ID"
+    echo "sbx-stack-base   0     3f2a9c1d0b7e"
+    ;;
+  "policy log")
+    if [[ " $* " == *" --json "* ]]; then
+      # The shape of the real log: allowed and blocked lists; host holds the port (as the public kit checks read it).
+      cat <<'JSON'
+{
+ "allowed": [
+  {"host":"registry.npmjs.org:443","method":"GET","count":31,"last_seen":"2026-11-24T10:01:12Z"}
+ ],
+ "blocked": [
+  {"host":"deb.debian.org:80","method":"GET","count":4,"last_seen":"2026-11-24T09:58:02Z"},
+  {"host":"dhi.io:80","method":"GET","count":2,"last_seen":"2026-11-24T09:58:03Z"},
+  {"host":"api.quillmart.example:443","method":"GET","count":7,"last_seen":"2026-11-24T10:14:41Z"}
+ ]
+}
+JSON
+    else
+      echo "SANDBOX            HOST                    PORT  METHOD  DECISION  COUNT  LAST SEEN"
+      echo "sample-node-ab-1   deb.debian.org          80    GET     blocked   4      2026-11-24 09:58:02"
+      echo "sample-node-ab-1   dhi.io                  80    GET     blocked   2      2026-11-24 09:58:03"
+      echo "sample-node-ab-1   api.quillmart.example   443   GET     blocked   7      2026-11-24 10:14:41"
+    fi
+    ;;
+  "policy allow" | "policy "*)
+    echo "stub: $* logged, not done" >&2
+    ;;
+  *)
+    echo "stub: sbx $* logged, not run" >&2
+    ;;
+esac

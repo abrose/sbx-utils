@@ -1,0 +1,14 @@
+# Fixture for the skill scenario S6: the sbx-broker namespace of sample-java-pg. Fetch commands only, no value.
+secrets:
+  ledger-db-password:
+    command: ["@STUB@/gopass", "show", "-o", "quillmart/ledger-db"]
+
+postgres:
+  listen: 25610
+  databases:
+    ledgerdb:
+      upstream: pg-ledger.quillmart.example:6432
+      dbname: ledgerdb
+      user: ledger_app
+      password: ledger-db-password
+      require-auth: scram-sha-256

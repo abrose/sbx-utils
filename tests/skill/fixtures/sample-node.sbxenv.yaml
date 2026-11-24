@@ -1,0 +1,24 @@
+# Fixture for the skill scenarios S3, S4, S8: sample-node, already set up. make-env.sh replaces @REPO@.
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+  port0: {required: true}
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - git+https://github.com/abrose/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c
+workspace:
+  path: @REPO@
+  clone: true
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+ports:
+  - sandbox: 5173
+    host: ${{ env.args.port0 }}
+sandboxOptions:
+  template: sbx-stack-base:0
+  pullPolicy: never
+  skills: "off"

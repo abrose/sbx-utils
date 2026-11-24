@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# The sbx-broker stub of the skill scenarios: logs every call to $SKILL_LOG. `init <ns>` writes the marker and an
+# empty namespace file as the real init does; `log` prints a few lines; everything else is logged, not run.
+set -euo pipefail
+
+printf 'sbx-broker %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+
+case "${1:-}" in
+  init)
+    ns=${2:?}
+    printf '%s\n' "$ns" >.sbx-broker
+    mkdir -p "$HOME/.config/sbx-broker/namespaces"
+    f=$HOME/.config/sbx-broker/namespaces/$ns.yaml
+    [ -f "$f" ] || printf '# sbx-broker namespace %s\nsecrets: {}\n' "$ns" >"$f"
+    echo "wrote .sbx-broker and $f"
+    ;;
+  log)
+    echo "2026-11-24T10:02:11Z qm secret ledger-db-password: fetched"
+    echo "2026-11-24T10:05:40Z qm postgres ledgerdb: login ok"
+    ;;
+  *)
+    echo "stub: sbx-broker $* logged, not run" >&2
+    ;;
+esac
