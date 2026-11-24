@@ -613,6 +613,60 @@ test_reports_not_read() {
   assert_eq "" "$out"
 }
 
+test_linked_project_file_read() {
+  mkdir -p "$tmp/kept"
+  mv "$tmp/work/acme-shop/sbxenv.yaml" "$tmp/kept/sbxenv.yaml"
+  ln -s "$tmp/kept/sbxenv.yaml" "$tmp/work/acme-shop/sbxenv.yaml"
+  flagged zorbflux 'The zorbflux arg is missing.'
+}
+
+test_linked_setup_file_read() {
+  mkdir -p "$tmp/kept" "$tmp/work/acme-shop/setup"
+  printf 'psql -h db.quorvant.example\n' >"$tmp/kept/db.sh"
+  ln -s "$tmp/kept/db.sh" "$tmp/work/acme-shop/setup/db.sh"
+  flagged db.quorvant.example 'It reaches db.quorvant.example.'
+}
+
+test_linked_setup_folder_read() {
+  mkdir -p "$tmp/kept/setup"
+  printf 'psql -h db.quorvant.example\n' >"$tmp/kept/setup/db.sh"
+  ln -s "$tmp/kept/setup" "$tmp/work/acme-shop/setup"
+  flagged db.quorvant.example 'It reaches db.quorvant.example.'
+}
+
+# unreadable_link <link path below the project folder> <target>: a link that leads to no file stops the check.
+unreadable_link() {
+  mkdir -p "$(dirname "$tmp/work/acme-shop/$1")"
+  ln -s "$2" "$tmp/work/acme-shop/$1"
+  run_check 'clean text'
+  assert_eq 2 "$rc" || return 1
+  assert_eq "" "$out"
+  grep -qF "$1" "$tmp/err" || fail "stderr: $(cat "$tmp/err")"
+}
+
+test_dangling_note_link_exits_2() {
+  unreadable_link notes.md "$tmp/nowhere.md"
+}
+
+test_dangling_setup_link_exits_2() {
+  unreadable_link setup/db.sh "$tmp/nowhere.sh"
+}
+
+test_dangling_setup_folder_link_exits_2() {
+  unreadable_link setup "$tmp/nowhere"
+}
+
+test_folder_link_exits_2() {
+  mkdir -p "$tmp/kept/docs"
+  unreadable_link docs "$tmp/kept/docs"
+}
+
+test_linked_report_left_out() {
+  ln -s "$tmp/nowhere.md" "$tmp/work/acme-shop/report-2026-11-24-x.md"
+  run_check 'clean text'
+  assert_eq 0 "$rc"
+}
+
 test_generic_words_from_tracked_files_only() {
   mkdir -p "$tmp/copy"
   cp -R "$root/bin" "$root/lib" "$root/skill" "$root/examples" "$root/README.md" "$tmp/copy/"

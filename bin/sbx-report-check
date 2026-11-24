@@ -192,14 +192,18 @@ add_strong "${dir##*/}"
 project=${project%/}
 add_strong "${project##*/}"
 add_tasks "${dir##*/}" "${project##*/}"
-# The files of the project folder at the top level (the project file, .sbx-instance with the instance name, notes)
-# and below setup/, without the reports, are weak words.
+add_weak_file "$file"
+# The files of the project folder at the top level (also .sbx-instance with the instance name, and notes) and below
+# setup/, without the reports, are weak words. A link to a file is read like the file; a link that leads to no file
+# (dangling, or to a folder) stops the check, as other unreadable input does.
 while IFS= read -r -d '' f; do
   case ${f##*/} in report-*.md) continue ;; esac
+  [ "$f" != "$dir/setup" ] || [ ! -d "$f" ] || continue
+  [ ! -L "$f" ] || [ -f "$f" ] || die "$f is a link that leads to no file"
   add_weak_file "$f"
 done < <(
-  find "$dir" -maxdepth 1 -type f -print0
-  [ ! -d "$dir/setup" ] || find "$dir/setup" -type f -print0
+  find "$dir" -maxdepth 1 \( -type f -o -type l \) -print0
+  [ ! -d "$dir/setup" ] || find -H "$dir/setup" \( -type f -o -type l \) -print0
 )
 
 rc=0
