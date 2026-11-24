@@ -65,7 +65,11 @@ prints a line of the report.
   workspace folder that does not exist adds only its own name.
 - Weak words are all words of `sbxenv.yaml` and of the namespace file. They are skipped when they are generic: a word
   of `/usr/share/dict/words`, or of this README, `skill/` or `examples/`.
-- A word is lower case, 4 or more characters, and its parts split at `.`, `_` and `-` count too.
+- A whole project word has 3 or more characters. Its parts (split at `.`, `_` and `-`) count as weak words, so they
+  count unless they are common words. Weak words and parts have 4 or more characters. Words in secret paths count only
+  when they are not common words.
+- A project word also counts without separators and inside a longer name: `AcmeShopClient` holds `acme-shop`.
+- Of a git remote, only the URL counts: host, port, user (not `git`) and path, not the scheme or `origin`.
 
 Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
 a usage problem, an unreadable report, no `sbxenv.yaml` in the folder, or a workspace that cannot be read as a plain

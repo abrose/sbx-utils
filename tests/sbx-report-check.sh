@@ -39,8 +39,8 @@ EOF
   printf 'acmens\n' >"$tmp/work/acme-repo/.sbx-broker"
   cat >"$HOME/.config/sbx-broker/namespaces/acmens.yaml" <<'EOF'
 secrets:
-  ledger-key:
-    command: ["gopass", "show", "-o", "acme/ledger/key"]
+  ledger_token:
+    command: ["gopass", "show", "-o", "acme/ledger/token"]
 EOF
 }
 
@@ -91,8 +91,51 @@ test_namespace_name() {
 }
 
 test_secret_name() {
-  run_check 'The ledger_key is stale.'
+  run_check 'The ledger_token is stale.'
   assert_eq 1 "$rc"
+}
+
+test_secret_name_hyphen_form() {
+  run_check 'The ledger-token is stale.'
+  assert_eq 1 "$rc"
+}
+
+test_short_project_name() {
+  mv "$tmp/work/acme-shop" "$tmp/work/crm"
+  printf '%s\n' 'The crm build fails.' >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/crm" 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq crm "$out"
+}
+
+test_remote_noise_not_flagged() {
+  run_check 'origin fetch push https ssh url'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_remote_with_user_and_port() {
+  git -C "$tmp/work/acme-repo" remote set-url origin \
+    ssh://deploy-acme@git.acme-corp.example:2222/team-x/acme-orders.git
+  run_check 'The user deploy-acme cannot log in.'
+  assert_eq 1 "$rc"
+  assert_eq deploy-acme "$out"
+}
+
+test_glued_name() {
+  run_check 'The AcmeShopClient class fails.'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+}
+
+test_namespace_without_secrets() {
+  printf 'http:\n  - name: idp\n' >"$HOME/.config/sbx-broker/namespaces/acmens.yaml"
+  run_check 'clean text'
+  assert_eq 0 "$rc"
+  printf 'secrets: null\n' >"$HOME/.config/sbx-broker/namespaces/acmens.yaml"
+  run_check 'clean text'
+  assert_eq 0 "$rc"
 }
 
 test_repo_folder_name() {
@@ -169,6 +212,13 @@ test_broken_link_workspace() {
   printf 'agent: sbx-kit-claude\nworkspace: ../link\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'clean text'
   assert_eq 2 "$rc"
+}
+
+test_dotdot_after_missing_folder() {
+  printf 'agent: sbx-kit-claude\nworkspace: ../missing/../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'clean text'
+  assert_eq 2 "$rc"
+  grep -qF 'cannot read the workspace of' "$tmp/err" || fail "stderr: $(cat "$tmp/err")"
 }
 
 test_map_workspace_path() {

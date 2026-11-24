@@ -15,12 +15,16 @@ die() {
   exit 2
 }
 
-# tokens: reads text on stdin; prints its tokens (lower case, 4 or more characters, with the parts split at . _ -),
-# unsorted, one per line.
+# whole: reads text on stdin; prints its whole tokens (lower case, 3 or more characters), unsorted, one per line.
+whole() {
+  tr '[:upper:]' '[:lower:]' | grep -oE '[a-z0-9][a-z0-9_.-]*[a-z0-9]' | awk 'length($0) >= 3' || true
+}
+
+# tokens: reads text on stdin; prints its whole tokens and their parts (lower case, 4 or more characters), unsorted,
+# one per line. A part is a piece split at each separator alone (so acme-orders.git gives acme-orders) or at all of them.
 tokens() {
   local all
-  all=$(tr '[:upper:]' '[:lower:]' | grep -oE '[a-z0-9][a-z0-9_.-]*[a-z0-9]' || true)
-  # parts: split at each separator alone (so acme-orders.git gives acme-orders) and at all of them
+  all=$(whole)
   {
     printf '%s\n' "$all"
     printf '%s\n' "$all" | tr '.' '\n'
@@ -34,31 +38,52 @@ tokens() {
 # acme-shop and not also acme and shop.
 drop_parts() {
   awk '
-    { w[NR] = $0; p[NR] = " " $0 " "; gsub(/[._-]/, " ", p[NR]); q[NR] = " " $0 " "; gsub(/[._-]/, " ", q[NR]) }
+    { w[NR] = $0; p[NR] = " " $0 " "; gsub(/[._-]/, " ", p[NR]) }
     END {
       for (i = 1; i <= NR; i++) {
         keep = 1
         for (j = 1; j <= NR; j++)
-          if (i != j && length(p[j]) > length(q[i]) && index(p[j], q[i])) { keep = 0; break }
+          if (i != j && length(p[j]) > length(p[i]) && index(p[j], p[i])) { keep = 0; break }
         if (keep) print w[i]
       }
     }'
 }
 
-# add_strong <text> / add_weak <text>: add the tokens of the text to a word list.
-add_strong() { printf '%s\n' "$1" | tokens >>"$work/strong"; }
+# strong_hits <strong words> <report whole tokens> <report flat text>: prints each strong word that the report holds:
+# as a token (separators ignored, so ledger_token matches ledger-token) or, for a joined form of 5 or more characters,
+# inside the flat text (so AcmeShopClient holds acme-shop).
+strong_hits() {
+  awk '
+    FILENAME == ARGV[1] { s[++n] = $0; next }
+    FILENAME == ARGV[2] { j = $0; gsub(/[._-]/, "", j); rj[j] = 1; next }
+    { flat = flat $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        j = s[i]; gsub(/[._-]/, "", j)
+        if ((length(j) >= 3 && (j in rj)) || (length(j) >= 5 && index(flat, j))) print s[i]
+      }
+    }' "$1" "$2" "$3"
+}
+
+# add_strong <text>: the whole tokens of the text are strong words; their parts are weak words.
+# add_weak <text>: the tokens and parts of the text are weak words.
+add_strong() {
+  printf '%s\n' "$1" | whole >>"$work/strong"
+  printf '%s\n' "$1" | tokens >>"$work/weak"
+}
 add_weak() { printf '%s\n' "$1" | tokens >>"$work/weak"; }
 
 # add_repo <folder>: the words of one workspace repo. A folder that does not exist adds only its own name.
 add_repo() {
-  local repo=$1 ns nsfile keys
+  local repo=$1 ns nsfile keys urls
   add_strong "${repo##*/}"
   [ -d "$repo" ] || return 0
-  add_strong "$(git -C "$repo" remote -v 2>/dev/null || true)"
-  # a repo git refuses to read (ownership) still has its remotes in the config file
-  if [ -f "$repo/.git/config" ]; then
-    add_strong "$(grep -E '^[[:space:]]*url[[:space:]]*=' "$repo/.git/config" || true)"
-  fi
+  # Only the URL values count (not "origin", "fetch", "https"): drop the scheme and the user "git@"; host, port, other
+  # users and path stay. The config file is read directly so that a repo git refuses (ownership) still counts.
+  urls=$(git config --file "$repo/.git/config" --get-regexp '^remote\..*\.url$' 2>/dev/null ||
+    git -C "$repo" config --get-regexp '^remote\..*\.url$' 2>/dev/null || true)
+  urls=$(printf '%s\n' "$urls" | awk 'NF >= 2 { print $2 }' | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^git@##')
+  add_strong "$urls"
   [ -f "$repo/.sbx-broker" ] || return 0
   ns=$(head -n 1 "$repo/.sbx-broker" | tr -d '[:space:]')
   [ -n "$ns" ] || return 0
@@ -67,7 +92,7 @@ add_repo() {
   printf '%s\n' "$ns" | grep -qE '^[a-z0-9]{1,16}$' || return 0
   nsfile=$HOME/.config/sbx-broker/namespaces/$ns.yaml
   [ -f "$nsfile" ] || return 0
-  keys=$(yq -r '.secrets | keys | .[]' "$nsfile" 2>/dev/null) || die "cannot read the namespace file of $repo"
+  keys=$(yq -r '(.secrets // {}) | keys | .[]' "$nsfile" 2>/dev/null) || die "cannot read the namespace file of $repo"
   add_strong "$keys"
   add_weak "$(cat "$nsfile")"
 }
@@ -100,6 +125,7 @@ if [ -n "$ws" ]; then
     /*) abs=$ws ;;
     *) abs=$dir/$ws ;;
   esac
+  # any nonzero status (broken link, a .. after a missing folder) fails closed
   abs=$(norm_path "$abs") || die "cannot read the workspace of $file"
   add_repo "$abs"
 fi
@@ -117,14 +143,17 @@ done
 sort -u "$work/strong" >"$work/strong.s"
 sort -u "$work/weak" >"$work/weak.s"
 sort -u "$work/generic" >"$work/generic.s"
-{
-  cat "$work/strong.s"
-  comm -23 "$work/weak.s" "$work/generic.s"
-} | sort -u >"$work/checked"
+comm -23 "$work/weak.s" "$work/generic.s" >"$work/checked"
 
 # The placeholders of the report rules are not project words, even when a project folder is named like one (acme-repo).
-sed -E 's/<(project|repo|host|port|secret|ns)>/ /g' "$report" | tokens | sort -u >"$work/report"
-found=$(comm -12 "$work/report" "$work/checked" | drop_parts)
+sed -E 's/<(project|repo|host|port|secret|ns)>/ /g' "$report" >"$work/report.txt"
+tokens <"$work/report.txt" | sort -u >"$work/report"
+whole <"$work/report.txt" | sort -u >"$work/report.whole"
+tr '[:upper:]' '[:lower:]' <"$work/report.txt" | tr -cd 'a-z0-9' >"$work/report.flat"
+found=$({
+  comm -12 "$work/report" "$work/checked"
+  strong_hits "$work/strong.s" "$work/report.whole" "$work/report.flat"
+} | sort -u | drop_parts)
 [ -z "$found" ] || {
   printf '%s\n' "$found"
   exit 1
