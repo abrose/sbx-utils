@@ -148,7 +148,15 @@ comm -23 "$work/weak.s" "$work/generic.s" >"$work/checked"
 # The placeholders of the report rules are not project words, even when a project folder is named like one (acme-repo).
 sed -E 's/<(project|repo|host|port|secret|ns)>/ /g' "$report" >"$work/report.txt"
 tokens <"$work/report.txt" | sort -u >"$work/report"
-whole <"$work/report.txt" | sort -u >"$work/report.whole"
+# whole tokens and their parts of 3 or more characters, for the match against whole strong words (crm in CRM-tool)
+whole <"$work/report.txt" | sort -u >"$work/report.whole3"
+{
+  cat "$work/report.whole3"
+  tr '.' '\n' <"$work/report.whole3"
+  tr '_' '\n' <"$work/report.whole3"
+  tr '-' '\n' <"$work/report.whole3"
+  tr '._-' '\n' <"$work/report.whole3"
+} | awk 'length($0) >= 3' | sort -u >"$work/report.whole"
 tr '[:upper:]' '[:lower:]' <"$work/report.txt" | tr -cd 'a-z0-9' >"$work/report.flat"
 found=$({
   comm -12 "$work/report" "$work/checked"

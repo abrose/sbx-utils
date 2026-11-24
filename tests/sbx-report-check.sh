@@ -109,6 +109,36 @@ test_short_project_name() {
   assert_eq crm "$out"
 }
 
+test_short_name_with_separator() {
+  mv "$tmp/work/acme-shop" "$tmp/work/crm"
+  for text in 'CRM-tool broke' 'crm_build broke' 'see crm.log'; do
+    printf '%s\n' "$text" >"$tmp/report.md"
+    rc=0
+    out=$("$check" "$tmp/report.md" "$tmp/work/crm" 2>&1) || rc=$?
+    assert_eq 1 "$rc"
+    assert_eq crm "$out"
+  done
+}
+
+test_short_name_inside_longer_word_ok() {
+  mv "$tmp/work/acme-shop" "$tmp/work/crm"
+  printf '%s\n' 'The scrum board broke.' >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/crm" 2>&1) || rc=$?
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_common_strong_word_with_separator() {
+  mv "$tmp/work/acme-repo" "$tmp/work/shop"
+  printf 'agent: sbx-kit-claude\nworkspace: ../shop\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  rm -rf "$tmp/work/shop/.sbx-broker"
+  git -C "$tmp/work/shop" remote remove origin
+  run_check 'The shop-tool broke.'
+  assert_eq 1 "$rc"
+  assert_eq shop "$out"
+}
+
 test_remote_noise_not_flagged() {
   run_check 'origin fetch push https ssh url'
   assert_eq 0 "$rc"
