@@ -8,7 +8,7 @@ nothing and change no setting.
 | You run | It passes when | Gap: the owner runs |
 |---|---|---|
 | `command -v yq jq git gitleaks shellcheck sbx-instance sbx-broker sbx-task sbx-report-check` | each prints a path | The missing tool: `brew install <tool>` for `yq`, `jq`, `gitleaks`, `shellcheck`; `./install.sh` in the clone of [sbx-instances](https://github.com/abrose/sbx-instances); `go install ./cmd/sbx-broker` in the clone of [sbx-broker](https://github.com/abrose/sbx-broker); `./install.sh --skills <claude config folder>` in the clone of sbx-utils |
-| `type -a sbx`, then `readlink <its first path>` | the first `sbx` is a link to `sbx-instances/bin/sbx` | `./install.sh` of sbx-instances, then `rehash` (zsh) or `hash -r` (bash) in each open shell |
+| `readlink "$(command -v sbx)"` | it prints a path that ends in `/sbx-instances/bin/sbx`; no output (the first `sbx` is no link) or any other path fails | `./install.sh` of sbx-instances, then `rehash` (zsh) or `hash -r` (bash) in each open shell |
 | `sbx-instance list` | it lists the instance that the project uses | `sbx-instance add <instance>`: the wizard signs the instance in to Docker and sets its network policy |
 | `sbx-instance check` | only `PASS` lines | the repair that the `FAIL` line names, often `sbx-instance add <instance>` |
 | `sbx-instance run <instance> -- template ls` | it lists `sbx-stack-base:0` | `bash build.sh --load` in the clone of [sbx-stack-base](https://github.com/abrose/sbx-stack-base) (`bash build.sh` when the Mac has no built image yet) |

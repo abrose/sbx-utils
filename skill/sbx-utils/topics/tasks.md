@@ -23,9 +23,11 @@ around a prompt.
 
 A request such as "three tasks for these tickets" becomes one task per item.
 
-1. **Name each task** from the request. A task name has lower case letters, digits and `-`, starts with a letter or a
-   digit, and has at most 41 characters (`sbx-task` exits 2 on a bad name). Never `<project>-tpl`: the template
-   uses it.
+1. **Name each task** `<project>-<ticket>` (for ticket `ab-1` of project `<project>`: `<project>-ab-1`). All projects
+   of an instance share one list of sandbox names, so a name without the project collides with the same ticket of
+   another project. A task name has lower case letters, digits and `-`, starts with a letter or a digit, and has at
+   most 41 characters (`sbx-task` exits 2 on a bad name); when the project name makes it too long, shorten the
+   ticket part, not the project part. Never `<project>-tpl`: the template uses it.
 2. **Pick the branch** from the request (the ticket's branch). With no branch, `sbx-task` uses the task name.
 3. **Check, before you print:**
    - `sbx-task ls`: the name is not a task yet.
