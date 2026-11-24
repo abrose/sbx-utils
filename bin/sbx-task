@@ -29,7 +29,7 @@ usage: sbx-task new [--yes] <project> <task> [branch]
        sbx-task rm [--force] [--yes] <task>
        sbx-task template [--yes] <project>
 
---yes    pass --force to sbx env: only for project files without secrets or host commands
+--yes    pass --force to sbx env: only for project files without secrets, host commands or sbx-kit-github
 --force  rm without the unpushed-work check
 
 template saves a fresh task of <project> as the template sbx-stack-<project>:latest;
@@ -65,19 +65,23 @@ instance_here() {
   local dir
   dir=$(project_dir "$1")
   instance=$(cd "$dir" && sbx-instance which 2>/dev/null) ||
-    die "cannot tell the instance of project $1 (sbx-instance which failed in $dir); is the sbx wrapper of sbx-instances first in PATH?"
+    die "cannot tell the instance of project $1 (sbx-instance which failed in $dir);" \
+      "is the sbx wrapper of sbx-instances first in PATH?"
 }
 
 load() {
   [[ $1 =~ $name_re ]] && [ -f "$tasks/$1.env" ] || die "no task: $1"
   INSTANCE=
+  MODE=
+  REPO=
   # shellcheck disable=SC1090
   . "$tasks/$1.env"
   task=$1
   [ -z "$INSTANCE" ] || {
     instance_here "$PROJECT"
     [ "$instance" = "$INSTANCE" ] ||
-      die "task $task was created in instance $INSTANCE, but $(project_dir "$PROJECT")/.sbx-instance now names $instance"
+      die "task $task was created in instance $INSTANCE," \
+        "but $(project_dir "$PROJECT")/.sbx-instance now names $instance"
   }
   return 0
 }
@@ -128,7 +132,8 @@ warn_old_base() {
   [ ! -f "$file" ] || saved=$(<"$file")
   now=$(base_of "$PROJECT") || return 0
   [ "$saved" = "$now" ] ||
-    echo "sbx-task: the base of project $PROJECT changed after its template was saved, so $task starts from the old base. Run 'sbx-task template $PROJECT' to save the template again." >&2
+    echo "sbx-task: the base of project $PROJECT changed after its template was saved, so $task starts from the" \
+      "old base. Run 'sbx-task template $PROJECT' to save the template again." >&2
 }
 
 claim_port() {
@@ -159,7 +164,8 @@ has_sandbox() {
 }
 
 # --yes skips the owner's approval in sbx. It is allowed only for files whose top-level keys are all known to run
-# nothing on the Mac: no secrets, no lifecycle, no unknown key, no YAML merge key.
+# nothing on the Mac: no secrets, no lifecycle, no unknown key, no YAML merge key. A file that names sbx-kit-github is
+# refused too: its token is bound with a host command (sbx secret set github --command), and the owner approves that.
 yes_keys=' schemaVersion agent args kits workspace env ports sandboxOptions '
 guard_yes() {
   local keys k
@@ -167,20 +173,44 @@ guard_yes() {
   for k in $keys; do
     case $yes_keys in
       *" $k "*) ;;
-      *) die "$1 has the key '$k' (host commands, secrets or unknown): run sbx-task without --yes in a terminal, so sbx asks the owner" ;;
+      *) die "$1 has the key '$k' (host commands, secrets or unknown): run sbx-task without --yes in a terminal," \
+        "so sbx asks the owner" ;;
     esac
   done
+  if grep -qF sbx-kit-github "$1" || yq -r '.. | select(tag == "!!str")' "$1" | grep -qF sbx-kit-github; then
+    die "$1 names sbx-kit-github, whose token comes from a host command: run sbx-task without --yes in a terminal," \
+      "so sbx asks the owner"
+  fi
 }
 
-# Refuses a project file whose workspace is the project folder, below it or above it: the folder holds the project
-# file and the secrets setup, and a task must not mount or clone them.
+# check_workspace <project file> <project>: refuses a workspace that is the project folder, below it or above it (the
+# folder holds the project file and the secrets setup, and a task must not mount or clone them), and a clone flag
+# that is not a plain boolean. Sets $workspace (the normalized path, empty without one) and $ws_mode (clone or
+# shared).
 check_workspace() {
-  local file=$1 dir abs
-  abs=$(resolve_workspace "$file" "$2") || exit 1
-  [ -n "$abs" ] || return 0
+  local file=$1 dir clone
+  workspace=$(resolve_workspace "$file" "$2") || exit 1
+  clone=$(clone_of "$file") || die "$file: cannot read the workspace; write it as a plain path"
+  ws_mode=shared
+  [ "$clone" != true ] || ws_mode=clone
+  [ -n "$workspace" ] || return 0
   dir=$(norm_path "$(project_dir "$2")") || die "cannot resolve the project folder of $2"
-  ! overlaps "$abs" "$dir" ||
-    die "$file: the workspace $(workspace_of "$file") overlaps the project folder $dir; keep repos outside the project folder"
+  ! overlaps "$workspace" "$dir" ||
+    die "$file: the workspace $(workspace_of "$file") overlaps the project folder $dir;" \
+      "keep repos outside the project folder"
+}
+
+# refuse_saved_work <repo>: a clone-mode rm saves the branches of a task under refs/sandboxes/<task>/ in the repo, and
+# the fetch of a later task of the same name would overwrite them (these refs have no reflog). So new refuses while
+# they are there.
+refuse_saved_work() {
+  local refs
+  [ -d "$1" ] || return 0
+  refs=$(git -C "$1" for-each-ref --format='%(refname)' "refs/sandboxes/$task/" 2>/dev/null) ||
+    die "cannot read the refs of $1 (git for-each-ref failed)"
+  [ -z "$refs" ] ||
+    die "the branches of an earlier task $task are saved in $1 under refs/sandboxes/$task/; push or delete them," \
+      "or pick another name"
 }
 
 # resolve_workspace <project file> <project>: prints the absolute, normalized workspace path (nothing when the file
@@ -227,6 +257,7 @@ cmd_new() {
   instance_here "$project"
   yq -r '.args // {} | keys | .[]' "$file" >/dev/null 2>&1 || die "cannot read project file: $file"
   check_workspace "$file" "$project"
+  [ "$ws_mode" != clone ] || refuse_saved_work "$workspace"
   [ "$yes" -eq 0 ] || guard_yes "$file"
   [ ! -e "$tasks/$task.env" ] || die "task exists: $task"
   ! has_sandbox "$task" || die "sandbox exists: $task (not a task of sbx-task); pick another name"
@@ -243,8 +274,10 @@ cmd_new() {
   OVERLAY=$(overlay_file "$project")
   [ "$no_overlay" -eq 0 ] && [ -f "$OVERLAY" ] || OVERLAY=
   [ "$yes" -eq 0 ] || [ -z "$OVERLAY" ] || guard_yes "$OVERLAY"
-  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\n' \
-    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" >"$tasks/$task.env"
+  # rm uses the recorded mode and repo, not the project file of that time: a file changed to clone: true later must not
+  # make rm fetch from a repo whose config the VM of a shared task could write.
+  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\nMODE=%q\nREPO=%q\n' \
+    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" "$ws_mode" "$workspace" >"$tasks/$task.env"
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
   if ! psbx "$PROJECT" env create "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}"; then
@@ -278,6 +311,7 @@ cmd_ls() {
 
 cmd_rm() {
   local force=0 yes=0 out rc=0 sbx_force=() mode=() file clone repo
+  local skip_note="'sbx-task rm --force' skips the check"
   while [ $# -gt 0 ]; do
     case $1 in
       --force) force=1 ;;
@@ -295,23 +329,33 @@ cmd_rm() {
     return 0
   fi
   if [ "$force" -eq 0 ]; then
-    file=$(project_file "$PROJECT")
-    clone=$(clone_of "$file") || die "$file: cannot read the workspace; write it as a plain path"
-    if [ "$clone" = true ]; then
-      repo=$(resolve_workspace "$file" "$PROJECT") || exit 1
-      [ -n "$repo" ] || die "$file: cannot read the workspace; write it as a plain path"
+    repo=$REPO
+    if [ -z "$MODE" ]; then
+      # A record of an older sbx-task holds no mode: read it from the project file, as sbx-task did then.
+      file=$(project_file "$PROJECT")
+      clone=$(clone_of "$file") || die "$file: cannot read the workspace; write it as a plain path"
+      MODE=shared
+      if [ "$clone" = true ]; then
+        MODE=clone
+        repo=$(resolve_workspace "$file" "$PROJECT") || exit 1
+      fi
+    fi
+    if [ "$MODE" = clone ]; then
+      [ -n "$repo" ] || die "the record of $task names no repo; 'sbx-task rm --force' skips the check"
+      skip_note="'sbx-task rm --force' skips the fetch and the check, and the branches in the VM are lost"
       # sbx adds the remote sandbox-<task> to the repo; the fetch brings the branches of the VM to the Mac.
       fetch_work "$repo"
       mode=(clone)
     fi
-    out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" sh ${mode[@]+"${mode[@]}"} 2>&1) || rc=$?
+    out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" sh ${mode[@]+"${mode[@]}"} 2>&1) ||
+      rc=$?
     if [ "$rc" -eq 1 ] && [ -n "$out" ]; then
       # The text comes from inside the sandbox: only tab, newline and printable ASCII, at most 50 lines.
       out=$(LC_ALL=C tr -cd '\011\012\040-\176' <<<"$out" | head -n 50) || true
       printf '%s\n' "$out"
       exit 1
     fi
-    [ "$rc" -eq 0 ] || die "cannot check $task for unpushed work (sbx exec exit $rc); 'sbx-task rm --force' skips the check"
+    [ "$rc" -eq 0 ] || die "cannot check $task for unpushed work (sbx exec exit $rc); $skip_note"
   fi
   # The guards run last: sandbox code runs in the unpushed-work check, and the files must not change after the guard.
   [ "$yes" -eq 0 ] || guard_yes "$(project_file "$PROJECT")"
@@ -322,9 +366,10 @@ cmd_rm() {
     # A commit made in the VM after the first fetch (a running agent) must not be lost: fetch again, right before rm.
     fetch_work "$repo"
     [ -n "$(git -C "$repo" for-each-ref refs/sandboxes/"$task"/ 2>/dev/null)" ] ||
-      die "no branch of $task is saved in $repo under refs/sandboxes/$task/; 'sbx-task rm --force' skips the check"
+      die "no branch of $task is saved in $repo under refs/sandboxes/$task/; $skip_note"
   fi
-  psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"
+  psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" ||
+    die "sbx env rm failed for $task; state kept"
   release
   [ "${#mode[@]}" -eq 0 ] || saved_work "$repo"
 }
@@ -332,8 +377,8 @@ cmd_rm() {
 # fetch_work <repo>: brings the branch heads of the VM into refs/sandboxes/<task>/. The VM is untrusted, so only
 # heads, in the task's namespace: no tags, no submodule recursion, whatever the remote's own config says.
 fetch_work() {
-  git -C "$1" fetch --quiet --no-tags --no-recurse-submodules "sandbox-$task" "+refs/heads/*:refs/sandboxes/$task/*" >/dev/null 2>&1 ||
-    die "cannot fetch the work of $task into $1 (git fetch sandbox-$task failed); 'sbx-task rm --force' skips the check"
+  git -C "$1" fetch --quiet --no-tags --no-recurse-submodules "sandbox-$task" "+refs/heads/*:refs/sandboxes/$task/*" \
+    >/dev/null 2>&1 || die "cannot fetch the work of $task into $1 (git fetch sandbox-$task failed); $skip_note"
 }
 
 # After a clone-mode rm: say where the branches are, and drop the remote sandbox-<task> if sbx left it in the repo.

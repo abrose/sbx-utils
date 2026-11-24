@@ -22,6 +22,11 @@ assert_log_lacks() {
   ! grep -q -- "$1" "$STUB_LOG" || fail "stub log has [$1]"
 }
 
+# targs <task> [branch] [portBase]: the sbx env arguments that sbx-task passes for a task.
+targs() {
+  echo "--name $1 --env-arg task=$1 --env-arg branch=${2:-$1} --env-arg portBase=${3:-30000}"
+}
+
 setup() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -58,24 +63,25 @@ EOF
 
 test_new_calls_sbx_env() {
   "$sbx_task" new --yes demo t1
-  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml"
   assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
 }
 
 test_new_passes_branch() {
   "$sbx_task" new --yes demo t1 feature/x
-  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=feature/x --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env create $(targs t1 feature/x) --force $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_new_passes_declared_ports() {
   "$sbx_task" new --yes demo t1
   "$sbx_task" new --yes ports t2
-  assert_log_has "env create --name t2 --env-arg task=t2 --env-arg branch=t2 --env-arg portBase=30010 --env-arg port0=30010 --env-arg port2=30012 --force $SBX_PROJECTS/ports/sbxenv.yaml"
+  assert_log_has "env create $(targs t2 t2 30010) --env-arg port0=30010 --env-arg port2=30012 --force \
+$SBX_PROJECTS/ports/sbxenv.yaml"
 }
 
 test_new_without_yes_does_not_force() {
   "$sbx_task" new demo t1
-  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env create $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_new_refuses_bad_name() {
@@ -129,7 +135,7 @@ test_unknown_project() {
 test_run_calls_sbx_env_run() {
   "$sbx_task" new --yes demo t1 b1
   "$sbx_task" run t1
-  assert_log_has "env run --name t1 --env-arg task=t1 --env-arg branch=b1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env run $(targs t1 b1) $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_rm_refuses_unpushed() {
@@ -157,14 +163,14 @@ test_rm_force() {
   export STUB_EXEC_OUT='repo-a: no upstream' STUB_EXEC_RC=1
   "$sbx_task" rm --force --yes t1
   assert_log_lacks "^exec"
-  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env rm $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml"
   assert_eq "" "$("$sbx_task" ls)"
 }
 
 test_rm_without_yes_does_not_force_sbx() {
   "$sbx_task" new --yes demo t1
   "$sbx_task" rm t1
-  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env rm $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_rm_keeps_state_when_sbx_fails() {
@@ -260,12 +266,12 @@ test_rm_yes_refuses_host_commands() {
 }
 
 tpl_args() {
-  echo "--name demo-tpl --env-arg task=demo-tpl --env-arg branch=demo-tpl --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  echo "$(targs demo-tpl) --force $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_template_task_name() {
   "$sbx_task" template --yes demo >/dev/null
-  assert_log_has "env create --name demo-tpl --env-arg task=demo-tpl --env-arg branch=demo-tpl --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env create $(targs demo-tpl) --force $SBX_PROJECTS/demo/sbxenv.yaml"
   assert_log_has "template save demo-tpl sbx-stack-demo:latest"
 }
 
@@ -286,8 +292,8 @@ test_new_uses_template_overlay() {
   "$sbx_task" template --yes demo >/dev/null
   "$sbx_task" new --yes demo t1
   "$sbx_task" rm --force --yes t1
-  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml $overlay"
-  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml $overlay"
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml $overlay"
+  assert_log_has "env rm $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml $overlay"
 }
 
 test_template_builds_without_old_overlay() {
@@ -331,7 +337,8 @@ EOF
   base_id "$1"
 }
 
-old_base_warning="sbx-task: the base of project based changed after its template was saved, so t1 starts from the old base. Run 'sbx-task template based' to save the template again."
+old_base_warning="sbx-task: the base of project based changed after its template was saved, so t1 starts from the \
+old base. Run 'sbx-task template based' to save the template again."
 
 test_template_records_base() {
   local err
@@ -419,7 +426,7 @@ test_space_in_projects_root() {
   "$sbx_task" rm --yes t1
   want=$(cd "$SBX_PROJECTS/demo" && pwd -P)
   assert_eq "$want" "$(sort -u "$STUB_CWD_LOG")"
-  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env rm $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_new_refuses_project_without_marker() {
@@ -481,7 +488,7 @@ test_old_record_without_instance() {
   mv "$rec.tmp" "$rec"
   printf 'other\n' >"$SBX_PROJECTS/demo/.sbx-instance"
   "$sbx_task" run t1
-  assert_log_has "env run --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env run $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_default_projects_root() {
@@ -528,7 +535,7 @@ test_rm_strips_c1_controls() {
 
 test_relative_projects_root() {
   (cd "$tmp" && SBX_PROJECTS=projects "$sbx_task" new --yes demo t1)
-  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $tmp/projects/demo/sbxenv.yaml"
+  assert_log_has "env create $(targs t1) --force $tmp/projects/demo/sbxenv.yaml"
 }
 
 test_rm_yes_guard_after_unpushed_check() {
@@ -584,7 +591,8 @@ test_workspace_message() {
   local err
   set_workspace ./ws
   err=$("$sbx_task" new --yes demo t1 2>&1) || true
-  assert_eq "$SBX_PROJECTS/demo/sbxenv.yaml: the workspace ./ws overlaps the project folder $(cd "$SBX_PROJECTS/demo" && pwd -P); keep repos outside the project folder" "$err"
+  assert_eq "$SBX_PROJECTS/demo/sbxenv.yaml: the workspace ./ws overlaps the project folder \
+$(cd "$SBX_PROJECTS/demo" && pwd -P); keep repos outside the project folder" "$err"
 }
 
 test_paths_helpers() (
@@ -702,7 +710,7 @@ test_workspace_expression_refused() {
 test_workspace_sibling_ok() {
   set_workspace ../demo-ws
   "$sbx_task" new --yes demo t1
-  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 test_workspace_absolute_ok() {
@@ -812,6 +820,8 @@ test_unpushed_clone_mode_keeps_checks_below_root() {
   assert_eq "inner: branch main is ahead of origin/main" "$out"
 }
 
+clone_force_note="'sbx-task rm --force' skips the fetch and the check, and the branches in the VM are lost"
+
 # clone_project <workspace line>: the project "cl" with a repo at $tmp/clone-repo, whose remote sandbox-<task> is a
 # bare repo with one commit on main (the stand-in for the VM).
 clone_project() {
@@ -849,8 +859,11 @@ test_rm_clone_fetches_first() {
   vm_remote t1
   out=$("$sbx_task" rm --yes t1 2>&1)
   git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is missing"
-  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/cl/sbxenv.yaml"
-  case $out in *"the branches of t1 are in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/"*) ;; *) fail "output: $out" ;; esac
+  assert_log_has "env rm $(targs t1) --force $SBX_PROJECTS/cl/sbxenv.yaml"
+  case $out in
+    *"the branches of t1 are in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/"*) ;;
+    *) fail "output: $out" ;;
+  esac
   case $out in *"removed the remote sandbox-t1"*) ;; *) fail "output: $out" ;; esac
   [ -z "$(git -C "$repo" remote)" ] || fail "the remote is still there"
   git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is gone"
@@ -863,7 +876,8 @@ test_rm_clone_fetch_fails_refuses() {
   "$sbx_task" new --yes cl t1
   out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
-  assert_eq "cannot fetch the work of t1 into $(cd "$repo" && pwd -P) (git fetch sandbox-t1 failed); 'sbx-task rm --force' skips the check" "$out"
+  assert_eq "cannot fetch the work of t1 into $(cd "$repo" && pwd -P) (git fetch sandbox-t1 failed);\
+ $clone_force_note" "$out"
   assert_log_lacks "^env rm"
   assert_log_lacks "^exec"
   assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
@@ -906,11 +920,11 @@ test_rm_clone_force_skips_fetch() {
   "$sbx_task" new --yes cl t1
   "$sbx_task" rm --force --yes t1
   assert_log_lacks "^exec"
-  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/cl/sbxenv.yaml"
+  assert_log_has "env rm $(targs t1) --force $SBX_PROJECTS/cl/sbxenv.yaml"
 }
 
-# git_spy: puts a git wrapper first in PATH. It logs each fetch to $tmp/fetch.log, and fails the fetch whose number is in
-# $FETCH_FAIL_AT.
+# git_spy: puts a git wrapper first in PATH. It logs each fetch to $tmp/fetch.log, and fails the fetch whose number is
+# in $FETCH_FAIL_AT.
 git_spy() {
   local real
   real=$(command -v git)
@@ -963,7 +977,10 @@ test_rm_clone_second_fetch_fails_refuses() {
   export FETCH_FAIL_AT=2
   out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
-  case $out in "cannot fetch the work of t1 into "*"(git fetch sandbox-t1 failed); 'sbx-task rm --force' skips the check") ;; *) fail "output: $out" ;; esac
+  case $out in
+    "cannot fetch the work of t1 into "*"(git fetch sandbox-t1 failed); $clone_force_note") ;;
+    *) fail "output: $out" ;;
+  esac
   assert_log_lacks "^env rm"
   [ -n "$(git -C "$repo" remote)" ] || fail "the remote was removed after a refusal"
 }
@@ -976,21 +993,46 @@ test_rm_clone_empty_refs_refuses() {
   git -C "$repo" remote add sandbox-t1 "$tmp/empty.git"
   out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
-  assert_eq "no branch of t1 is saved in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/; 'sbx-task rm --force' skips the check" "$out"
+  assert_eq "no branch of t1 is saved in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/; $clone_force_note" "$out"
   assert_log_lacks "^env rm"
   assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
   [ -n "$(git -C "$repo" remote)" ] || fail "the remote was removed after a refusal"
 }
 
-test_rm_clone_bad_flag_refused() {
+bad_clone_flags=('"yes"' 1 'x: &c true, clone: *c' '!custom true' 'null')
+
+test_new_clone_bad_flag_refused() {
   local flag rc err
-  for flag in '"yes"' 1 'x: &c true, clone: *c' '!custom true' 'null'; do
+  for flag in "${bad_clone_flags[@]}"; do
     case $flag in *clone:*) ;; *) flag="clone: $flag" ;; esac
     clone_project "{path: ../../clone-repo, $flag}"
+    rc=0
+    err=$("$sbx_task" new --yes cl t1 2>&1) || rc=$?
+    assert_eq 1 "$rc"
+    case $err in *"cannot read the workspace; write it as a plain path"*) ;; *) fail "clone $flag: $err" ;; esac
+    assert_eq "" "$(cat "$STUB_LOG")"
+    no_state
+  done
+}
+
+# strip_mode <task>: the record of the task as sbx-task wrote it before it recorded the workspace mode.
+strip_mode() {
+  local rec=$SBX_STACK_STATE/tasks/$1.env
+  grep -v -e '^MODE=' -e '^REPO=' "$rec" >"$rec.tmp"
+  mv "$rec.tmp" "$rec"
+}
+
+test_rm_old_record_bad_flag_refused() {
+  local flag rc err
+  for flag in "${bad_clone_flags[@]}"; do
+    case $flag in *clone:*) ;; *) flag="clone: $flag" ;; esac
+    clone_project "{path: ../../clone-repo, clone: true}"
     : >"$STUB_LOG"
     : >"$STUB_SANDBOXES"
     rm -rf "$SBX_STACK_STATE"
     "$sbx_task" new --yes cl t1
+    strip_mode t1
+    clone_project "{path: ../../clone-repo, $flag}"
     rc=0
     err=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
     assert_eq 1 "$rc"
@@ -998,6 +1040,105 @@ test_rm_clone_bad_flag_refused() {
     assert_log_lacks "^env rm"
     assert_log_lacks "^exec"
   done
+}
+
+test_new_records_mode_and_repo() {
+  local rec=$SBX_STACK_STATE/tasks/t1.env
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  grep -qx 'MODE=clone' "$rec" || fail "no MODE=clone in the record: $(cat "$rec")"
+  assert_eq "REPO=$(printf '%q' "$(cd "$repo" && pwd -P)")" "$(grep '^REPO=' "$rec")"
+  "$sbx_task" new --yes demo t2
+  grep -qx 'MODE=shared' "$SBX_STACK_STATE/tasks/t2.env" || fail "no MODE=shared in the record of t2"
+}
+
+# saved_ref <task>: the repo holds a saved branch of an earlier task of this name.
+saved_ref() {
+  git -C "$repo" update-ref "refs/sandboxes/$1/main" HEAD
+}
+
+test_new_clone_refuses_saved_work() {
+  local rc=0 err
+  clone_project "{path: ../../clone-repo, clone: true}"
+  saved_ref t1
+  err=$("$sbx_task" new --yes cl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the branches of an earlier task t1 are saved in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/; push or \
+delete them, or pick another name" "$err"
+  assert_log_lacks "^env create"
+  no_state
+}
+
+test_new_clone_other_task_refs_ok() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  saved_ref t10
+  "$sbx_task" new --yes cl t1
+  assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
+}
+
+test_new_shared_ignores_saved_refs() {
+  clone_project "../../clone-repo"
+  saved_ref t1
+  "$sbx_task" new --yes cl t1
+  assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
+}
+
+test_rm_recorded_shared_mode_does_not_fetch() {
+  clone_project "../../clone-repo"
+  "$sbx_task" new --yes cl t1
+  # Later the owner sets clone: true, and the VM of the shared task wrote a remote that runs a command on fetch.
+  clone_project "{path: ../../clone-repo, clone: true}"
+  vm_remote t1
+  git -C "$repo" config "remote.sandbox-t1.uploadpack" "touch '$tmp/pwned'; git-upload-pack"
+  "$sbx_task" rm --yes t1 >/dev/null
+  [ ! -e "$tmp/pwned" ] || fail "rm ran a fetch with the config of the VM"
+  ! grep -q 'sh clone$' "$STUB_LOG" || fail "rm ran the clone-mode check"
+  assert_log_has "env rm $(targs t1) --force $SBX_PROJECTS/cl/sbxenv.yaml"
+}
+
+test_rm_recorded_clone_mode_fetches() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  clone_project "../../clone-repo"
+  vm_remote t1
+  "$sbx_task" rm --yes t1 >/dev/null
+  git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is missing"
+  grep -q 'sh clone$' "$STUB_LOG" || fail "the VM check got no clone argument"
+}
+
+test_rm_old_record_reads_mode_from_file() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  strip_mode t1
+  vm_remote t1
+  "$sbx_task" rm --yes t1 >/dev/null
+  git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is missing"
+}
+
+test_rm_clone_check_fails_names_lost_branches() {
+  local rc=0 out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  export STUB_EXEC_RC=125
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "cannot check t1 for unpushed work (sbx exec exit 125); $clone_force_note" "$out"
+}
+
+test_new_yes_refuses_github_kit() {
+  local rc=0 err
+  host_project $'kits:\n  - source: git+https://github.com/abrose/sbx-kit-github.git#ref=abc\n    args: {owner: zorb}'
+  err=$("$sbx_task" new --yes host t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"names sbx-kit-github"*) ;; *) fail "stderr: $err" ;; esac
+  no_state
+  assert_log_lacks "^env create"
+  "$sbx_task" new host t1
+  rc=0
+  "$sbx_task" rm --yes t1 2>/dev/null || rc=$?
+  assert_eq 1 "$rc"
+  assert_log_lacks "^env rm"
 }
 
 test_rm_shared_unchanged() {
