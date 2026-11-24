@@ -23,6 +23,8 @@ in_project() {
 cleanup() {
   "$sbx_task" rm --force --yes check-e2e-a >/dev/null 2>&1 || true
   "$sbx_task" rm --force --yes check-e2e-b >/dev/null 2>&1 || true
+  "$sbx_task" rm --force --yes check-e2e-c >/dev/null 2>&1 || true
+  "$sbx_task" rm --force --yes check-e2e-d >/dev/null 2>&1 || true
   in_project sbx template rm --force "$tag" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -108,4 +110,55 @@ pass "sbx-task new check-hello check-e2e-b from $tag, with no old-base warning (
 
 "$sbx_task" rm --force --yes check-e2e-b >/dev/null || fail "rm --force check-e2e-b"
 pass "rm --force check-e2e-b"
+
+# The isolated workspace: the VM clones the repo, and rm fetches the work to the Mac before it removes the sandbox.
+clone_repo=$SBX_PROJECTS/clone-repo
+cp -R "$root/examples/hello" "$SBX_PROJECTS/check-hello-clone"
+printf 'check\n' >"$SBX_PROJECTS/check-hello-clone/.sbx-instance"
+yq -i '.workspace = {"path": "../clone-repo", "clone": true}' "$SBX_PROJECTS/check-hello-clone/sbxenv.yaml"
+git_q init "$clone_repo"
+git_q -C "$clone_repo" commit --allow-empty -m init
+clone_repo=$(cd "$clone_repo" && pwd -P)
+
+"$sbx_task" new --yes check-hello-clone check-e2e-c >"$tmp/check-e2e-c.log" 2>&1 || {
+  tail -20 "$tmp/check-e2e-c.log"
+  fail "sbx-task new check-hello-clone check-e2e-c"
+}
+in_clone() {
+  (cd "$SBX_PROJECTS/check-hello-clone" && "$@")
+}
+in_clone sbx exec check-e2e-c git commit -q --allow-empty -m vm-work >/dev/null || fail "commit in the VM of check-e2e-c"
+vm_sha=$(in_clone sbx exec check-e2e-c git rev-parse HEAD) || fail "rev-parse in the VM of check-e2e-c"
+vm_sha=$(tr -d '\r\n' <<<"$vm_sha")
+git -C "$clone_repo" remote | grep -qx sandbox-check-e2e-c || fail "sbx adds no remote sandbox-check-e2e-c to the repo"
+pass "check-e2e-c: sbx added the remote sandbox-check-e2e-c to the repo on the Mac"
+rc=0
+out=$("$sbx_task" rm --yes check-e2e-c 2>&1) || rc=$?
+[ "$rc" -eq 0 ] || fail "rm in clone mode after a commit (exit $rc: $out)"
+[ "$(git -C "$clone_repo" rev-parse refs/sandboxes/check-e2e-c/main 2>/dev/null)" = "$vm_sha" ] ||
+  fail "refs/sandboxes/check-e2e-c/main is not the commit $vm_sha of the VM"
+! in_clone sbx ls | awk '{print $1}' | grep -qx check-e2e-c || fail "check-e2e-c is gone"
+pass "rm in clone mode saved the VM commit in refs/sandboxes/check-e2e-c/main, no --force"
+if grep -q '^removed the remote sandbox-check-e2e-c' <<<"$out"; then
+  echo "NOTE sbx env rm left the remote sandbox-check-e2e-c; sbx-task removed it"
+else
+  echo "NOTE sbx env rm removed the remote sandbox-check-e2e-c itself"
+fi
+! git -C "$clone_repo" remote | grep -qx sandbox-check-e2e-c || fail "the remote sandbox-check-e2e-c is still in the repo"
+pass "the remote sandbox-check-e2e-c is gone from the repo after rm"
+
+"$sbx_task" new --yes check-hello-clone check-e2e-d >"$tmp/check-e2e-d.log" 2>&1 || {
+  tail -20 "$tmp/check-e2e-d.log"
+  fail "sbx-task new check-hello-clone check-e2e-d"
+}
+in_clone sbx exec check-e2e-d touch dirty-file >/dev/null || fail "touch in the VM of check-e2e-d"
+rc=0
+out=$("$sbx_task" rm --yes check-e2e-d 2>&1) || rc=$?
+if [ "$rc" -ne 1 ] || ! grep -q 'dirty tree' <<<"$out"; then
+  fail "rm in clone mode refuses a dirty tree (exit $rc: $out)"
+fi
+git -C "$clone_repo" remote | grep -qx sandbox-check-e2e-d || fail "a refused rm removed the remote sandbox-check-e2e-d"
+pass "rm in clone mode refuses a dirty tree: $out"
+"$sbx_task" rm --force --yes check-e2e-d >/dev/null || fail "rm --force check-e2e-d"
+pass "rm --force check-e2e-d"
 echo "times: first task ${time_a}s, template ${time_tpl}s, task from the template ${time_b}s"

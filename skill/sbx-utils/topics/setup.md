@@ -77,7 +77,9 @@ lines or network rules into the project file or its `setup/` scripts in place of
 
 - Isolated mode (`clone: true`) is for a project with **one** repo. A project with several repos uses shared mode on
   the folder that holds them, after you name the risk above, or gets a report when the owner wants isolation.
-- In isolated mode the work lives in the VM until it is pushed: `sbx-task rm` refuses while it is not.
+- In isolated mode the work lives in the VM, and sbx adds a remote `sandbox-<task>` to the repo on the Mac while the
+  task lives. `git fetch sandbox-<task>` there brings the VM's branches to the Mac; `sbx-task rm` does that fetch
+  first (see [tasks](tasks.md)).
 
 ### 5. Write the files and show each one
 

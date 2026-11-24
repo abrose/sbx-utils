@@ -175,6 +175,17 @@ guard_yes() {
 # Refuses a project file whose workspace is the project folder, below it or above it: the folder holds the project
 # file and the secrets setup, and a task must not mount or clone them.
 check_workspace() {
+  local file=$1 dir abs
+  abs=$(resolve_workspace "$file" "$2") || exit 1
+  [ -n "$abs" ] || return 0
+  dir=$(norm_path "$(project_dir "$2")") || die "cannot resolve the project folder of $2"
+  ! overlaps "$abs" "$dir" ||
+    die "$file: the workspace $(workspace_of "$file") overlaps the project folder $dir; keep repos outside the project folder"
+}
+
+# resolve_workspace <project file> <project>: prints the absolute, normalized workspace path (nothing when the file
+# has no workspace). It dies, in the subshell, with the refusal message when the workspace cannot be checked.
+resolve_workspace() {
   local file=$1 dir ws abs rc=0
   ws=$(workspace_of "$file") || die "$file: cannot read the workspace; write it as a plain path"
   [ -n "$ws" ] || return 0
@@ -190,8 +201,7 @@ check_workspace() {
   [ "$rc" -ne 2 ] || die "$file: the workspace $ws goes through a broken link ($abs)"
   [ "$rc" -ne 4 ] || die "$file: the workspace $ws climbs out of a folder that does not exist; write a plain path"
   [ "$rc" -eq 0 ] || die "$file: cannot resolve the workspace $ws"
-  ! overlaps "$abs" "$dir" ||
-    die "$file: the workspace $ws overlaps the project folder $dir; keep repos outside the project folder"
+  echo "$abs"
 }
 
 cmd_new() {
@@ -267,7 +277,7 @@ cmd_ls() {
 }
 
 cmd_rm() {
-  local force=0 yes=0 out rc=0 sbx_force=()
+  local force=0 yes=0 out rc=0 sbx_force=() mode=() file clone repo
   while [ $# -gt 0 ]; do
     case $1 in
       --force) force=1 ;;
@@ -285,7 +295,17 @@ cmd_rm() {
     return 0
   fi
   if [ "$force" -eq 0 ]; then
-    out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" 2>&1) || rc=$?
+    file=$(project_file "$PROJECT")
+    clone=$(clone_of "$file") || die "$file: cannot read the workspace; write it as a plain path"
+    if [ "$clone" = true ]; then
+      repo=$(resolve_workspace "$file" "$PROJECT") || exit 1
+      [ -n "$repo" ] || die "$file: cannot read the workspace; write it as a plain path"
+      # sbx adds the remote sandbox-<task> to the repo; the fetch brings the branches of the VM to the Mac.
+      git -C "$repo" fetch --quiet "sandbox-$task" >/dev/null 2>&1 ||
+        die "cannot fetch the work of $task into $repo (git fetch sandbox-$task failed); 'sbx-task rm --force' skips the check"
+      mode=(clone)
+    fi
+    out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" sh ${mode[@]+"${mode[@]}"} 2>&1) || rc=$?
     if [ "$rc" -eq 1 ] && [ -n "$out" ]; then
       # The text comes from inside the sandbox: only tab, newline and printable ASCII, at most 50 lines.
       out=$(LC_ALL=C tr -cd '\011\012\040-\176' <<<"$out" | head -n 50) || true
@@ -301,6 +321,19 @@ cmd_rm() {
   [ "$yes" -eq 0 ] || sbx_force=(--force)
   psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"
   release
+  [ "${#mode[@]}" -eq 0 ] || saved_work "$repo"
+}
+
+# After a clone-mode rm: say where the branches are, and drop the remote sandbox-<task> if sbx left it in the repo.
+saved_work() {
+  echo "the branches of $task are in $1 under refs/sandboxes/$task/"
+  if git -C "$1" remote | grep -qxF "sandbox-$task"; then
+    if git -C "$1" remote remove "sandbox-$task" >/dev/null 2>&1; then
+      echo "removed the remote sandbox-$task from $1 (the refs under refs/sandboxes/$task/ stay)"
+    else
+      echo "could not remove the remote sandbox-$task from $1; 'git -C $1 remote remove sandbox-$task' does it"
+    fi
+  fi
 }
 
 # The kit install hooks finish before `sbx env create` returns, so the task is ready to save when cmd_new returns.

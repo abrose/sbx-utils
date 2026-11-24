@@ -61,6 +61,12 @@ A request such as "three tasks for these tickets" becomes one task per item.
   - `branch <branch> has no upstream`, `branch <branch> is ahead of <upstream>`,
     `branch <branch> has a gone upstream <upstream>`
 
+  In isolated mode (`clone: true`), `rm` first fetches the VM's branches into the repo on the Mac, under
+  `refs/sandboxes/<task>/`, so a commit or an unpushed branch does not block it. Uncommitted work (`dirty tree`),
+  stashes and a detached HEAD on no branch still do, as do all findings in repos below the workspace root. To get work
+  back earlier, run `git fetch sandbox-<task>` in the repo on the Mac, then push from the Mac. If the fetch fails,
+  `rm` refuses with `cannot fetch the work of <task> into <repo>`.
+
   Then the work gets pushed in that task's session, and the owner runs `rm` again. `sbx-task rm --force` skips the
   check and the work is lost: name it only after the owner says the work may go, and the owner runs it in their
   terminal. It is never a way around a prompt or a missing terminal.

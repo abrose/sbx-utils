@@ -778,6 +778,167 @@ test_unpushed_nested_repo_and_workspace_repo() {
   assert_eq "single: dirty tree" "$(cd "$tmp/single" && sh "$root/lib/unpushed.sh" || true)"
 }
 
+test_unpushed_clone_mode() {
+  local rc=0 out
+  unpushed_fixture
+  git_q -C "$ws/clean" commit --allow-empty -m two
+  git_q -C "$ws/clean" switch -c feature
+  out=$(cd "$ws/clean" && sh "$root/lib/unpushed.sh" clone 2>&1) || rc=$?
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+  touch "$ws/clean/new-file"
+  rc=0
+  out=$(cd "$ws/clean" && sh "$root/lib/unpushed.sh" clone) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "clean: dirty tree" "$out"
+  rm "$ws/clean/new-file"
+  git_q -C "$ws/clean" switch --detach
+  git_q -C "$ws/clean" commit --allow-empty -m loose
+  rc=0
+  out=$(cd "$ws/clean" && sh "$root/lib/unpushed.sh" clone) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "clean: detached HEAD not on a branch" "$out"
+}
+
+test_unpushed_clone_mode_keeps_checks_below_root() {
+  local out
+  unpushed_fixture
+  git_q -C "$ws/clean" commit --allow-empty -m two
+  # The workspace root is "$ws/clean"; a repo below it keeps the full checks.
+  echo inner >>"$ws/clean/.git/info/exclude"
+  git_q clone "$ws/remote.git" "$ws/clean/inner"
+  git_q -C "$ws/clean/inner" commit --allow-empty -m three
+  out=$(cd "$ws/clean" && sh "$root/lib/unpushed.sh" clone || true)
+  assert_eq "inner: branch main is ahead of origin/main" "$out"
+}
+
+# clone_project <workspace line>: the project "cl" with a repo at $tmp/clone-repo, whose remote sandbox-<task> is a
+# bare repo with one commit on main (the stand-in for the VM).
+clone_project() {
+  mkdir -p "$SBX_PROJECTS/cl"
+  printf 'check\n' >"$SBX_PROJECTS/cl/.sbx-instance"
+  cat >"$SBX_PROJECTS/cl/sbxenv.yaml" <<EOF
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+workspace: $1
+EOF
+  repo=$tmp/clone-repo
+  git_q init "$repo"
+  git_q -C "$repo" commit --allow-empty -m init
+}
+
+# vm_remote <task>: a bare repo with a commit on main, named as the sbx remote of the task in $repo.
+vm_remote() {
+  git_q init --bare "$tmp/vm-$1.git"
+  git_q init "$tmp/vm-$1"
+  git_q -C "$tmp/vm-$1" commit --allow-empty -m vm-work
+  git_q -C "$tmp/vm-$1" push "$tmp/vm-$1.git" HEAD:refs/heads/main
+  git -C "$repo" remote add "sandbox-$1" "$tmp/vm-$1.git"
+  git -C "$repo" config --add "remote.sandbox-$1.fetch" "+refs/heads/*:refs/remotes/sandbox-$1/*"
+  git -C "$repo" config --add "remote.sandbox-$1.fetch" "+refs/heads/*:refs/sandboxes/$1/*"
+}
+
+test_rm_clone_fetches_first() {
+  local out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  out=$("$sbx_task" rm --yes t1 2>&1)
+  git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is missing"
+  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/cl/sbxenv.yaml"
+  case $out in *"the branches of t1 are in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/"*) ;; *) fail "output: $out" ;; esac
+  case $out in *"removed the remote sandbox-t1"*) ;; *) fail "output: $out" ;; esac
+  [ -z "$(git -C "$repo" remote)" ] || fail "the remote is still there"
+  git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is gone"
+  assert_eq "" "$("$sbx_task" ls)"
+}
+
+test_rm_clone_fetch_fails_refuses() {
+  local rc=0 out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "cannot fetch the work of t1 into $(cd "$repo" && pwd -P) (git fetch sandbox-t1 failed); 'sbx-task rm --force' skips the check" "$out"
+  assert_log_lacks "^env rm"
+  assert_log_lacks "^exec"
+  assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
+}
+
+test_rm_clone_ahead_is_fine() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  "$sbx_task" rm --yes t1 >/dev/null
+  grep -q 'sh clone$' "$STUB_LOG" || fail "the VM check got no clone argument: $(cat "$STUB_LOG")"
+}
+
+test_rm_clone_refuses_dirty_vm() {
+  local rc=0 out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  export STUB_EXEC_OUT='clone-repo: dirty tree' STUB_EXEC_RC=1
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "clone-repo: dirty tree" "$out"
+  assert_log_lacks "^env rm"
+  [ -n "$(git -C "$repo" remote)" ] || fail "the remote was removed after a refusal"
+}
+
+test_rm_clone_failed_rm_keeps_remote() {
+  local rc=0
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  export STUB_RM_RC=1
+  "$sbx_task" rm --yes t1 >/dev/null 2>&1 || rc=$?
+  assert_eq 1 "$rc"
+  [ -n "$(git -C "$repo" remote)" ] || fail "the remote was removed after a failed rm"
+}
+
+test_rm_clone_force_skips_fetch() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  "$sbx_task" rm --force --yes t1
+  assert_log_lacks "^exec"
+  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/cl/sbxenv.yaml"
+}
+
+test_rm_clone_bad_flag_refused() {
+  local flag rc err
+  for flag in '"yes"' 1 'x: &c true, clone: *c' '!custom true' 'null'; do
+    case $flag in *clone:*) ;; *) flag="clone: $flag" ;; esac
+    clone_project "{path: ../../clone-repo, $flag}"
+    : >"$STUB_LOG"
+    : >"$STUB_SANDBOXES"
+    rm -rf "$SBX_STACK_STATE"
+    "$sbx_task" new --yes cl t1
+    rc=0
+    err=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+    assert_eq 1 "$rc"
+    case $err in *"cannot read the workspace; write it as a plain path"*) ;; *) fail "clone $flag: $err" ;; esac
+    assert_log_lacks "^env rm"
+    assert_log_lacks "^exec"
+  done
+}
+
+test_rm_shared_unchanged() {
+  local rc=0 out
+  clone_project "../../clone-repo"
+  "$sbx_task" new --yes cl t1
+  export STUB_EXEC_OUT='clone-repo: branch main is ahead of origin/main' STUB_EXEC_RC=1
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "clone-repo: branch main is ahead of origin/main" "$out"
+  grep -q 'sh clone$' "$STUB_LOG" && fail "shared mode passed the clone argument"
+  assert_log_lacks "^env rm"
+}
+
 out=$(mktemp)
 passed=0
 total=0

@@ -10,7 +10,7 @@ starts, attaches to and removes one sandbox per task of a project.
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `bin/sbx-report-check` | The report check: prints the project words a report still holds |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
-| `lib/paths.sh` | Path helpers: `norm_path`, `workspace_of`, `overlaps` |
+| `lib/paths.sh` | Path helpers: `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
 | `install.sh` | The installer: checks the prerequisites, links the tools and the skill |
 | `skill/sbx-utils/` | The agent skill (see "The skill") |
 | `tests/install.sh` | Offline tests of `install.sh`, in a temp HOME |
@@ -60,6 +60,15 @@ instance. Each task gets a block of 10 Mac ports from 30000 up; a project file m
 
 `rm` refuses when the project folder of a task is gone or names another instance; to drop such a task, put the
 project folder back, or delete its record `tasks/<task>.env` and its port block file `<state>/ports/<portBase>`.
+
+Isolated workspace: with `workspace: { path: <repo>, clone: true }` the VM works on its own clone, and sbx adds a remote
+`sandbox-<task>` to the repo on the Mac. `rm` (without `--force`) first runs `git fetch sandbox-<task>` there, which
+saves the VM's branches under `refs/sandboxes/<task>/`; it refuses when that fetch fails. The check in the VM then
+reports only what a fetch cannot save: a dirty tree, a stash, a detached HEAD on no branch. Branches that are ahead of
+their upstream or have none no longer block `rm`. Repos below the workspace root keep the full check. After a
+successful `rm` it prints where the branches are and removes the remote `sandbox-<task>` if sbx left it behind. The
+refs stay; recover a branch with `git branch <local> refs/sandboxes/<task>/<branch>`. `clone` must be `true` or `false`
+in the project file; any other value refuses `rm`. `rm --force` skips the fetch and the check.
 
 `new` refuses a project file whose `workspace` (a string, or `workspace.path`) is the project folder, below it or above
 it; keep repos outside the project folder.

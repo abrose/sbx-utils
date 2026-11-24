@@ -59,6 +59,25 @@ workspace_of() {
   echo "$value"
 }
 
+# clone_of <project file>: prints true or false for .workspace.clone; an absent key is false. Returns 3 when the key
+# holds anything but a plain boolean (string, number, null, alias, custom tag): the caller refuses.
+clone_of() {
+  local kind has tag
+  kind=$(yq -r '.workspace | tag' "$1") || return 3
+  [ "$kind" = '!!map' ] || {
+    echo false
+    return 0
+  }
+  has=$(yq -r '.workspace | has("clone")' "$1") || return 3
+  [ "$has" = true ] || {
+    echo false
+    return 0
+  }
+  tag=$(yq -r '.workspace.clone | tag' "$1") || return 3
+  [ "$tag" = '!!bool' ] || return 3
+  yq -r '.workspace.clone' "$1" || return 3
+}
+
 # overlaps <a> <b>: status 0 when the two normalized absolute paths are equal or one is below the other.
 overlaps() {
   local a=${1%/} b=${2%/}
