@@ -1,7 +1,7 @@
 # sbx-utils
 
-A skill and tools that put a project on Docker Sandboxes (sbx). Today it holds `sbx-task`, which starts, attaches to
-and removes one sandbox per task of a project.
+A skill and tools that put a project on Docker Sandboxes (sbx): the agent skill `sbx-utils`, and `sbx-task`, which
+starts, attaches to and removes one sandbox per task of a project.
 
 ## Layout
 
@@ -12,6 +12,7 @@ and removes one sandbox per task of a project.
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `lib/paths.sh` | Path helpers: `norm_path`, `workspace_of`, `overlaps` |
 | `install.sh` | The installer: checks the prerequisites, links the tools and the skill |
+| `skill/sbx-utils/` | The agent skill (see "The skill") |
 | `tests/install.sh` | Offline tests of `install.sh`, in a temp HOME |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
 | `tests/stub/sbx`, `tests/stub/sbx-instance` | The stubs of `sbx` and `sbx-instance` the tests put on the path |
@@ -96,6 +97,26 @@ prints a line of the report.
 Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
 a usage problem, an unreadable report, no `sbxenv.yaml` in the folder, or a workspace that cannot be read as a plain
 path (the report is not checked against an unknown repo).
+
+## The skill
+
+`skill/sbx-utils/` is an agent skill (a plain Agent Skills folder: `SKILL.md`, `topics/`, `templates/`). A Claude
+profile that works on a project loads it to check the Mac, set up the project for sbx, run parallel tasks with
+`sbx-task`, and debug. It holds placeholders only: the project facts stay in the project folder, and a problem comes
+back as a sanitized report.
+
+| Path | What it is |
+|---|---|
+| `skill/sbx-utils/SKILL.md` | The hard rules, the jobs and their topics, the quick facts |
+| `skill/sbx-utils/topics/setup.md` | Check the Mac, set up a project |
+| `skill/sbx-utils/topics/tasks.md` | Parallel tasks, task care, add a layer, update |
+| `skill/sbx-utils/topics/kits.md` | The kit catalog: what each kit gives, its args, host scripts and pinned commit |
+| `skill/sbx-utils/topics/broker.md` | sbx-broker namespaces |
+| `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml` and of an sbx-broker namespace file |
+
+`install.sh --skills <claude config folder>` links the folder into `<claude config folder>/skills/sbx-utils`. To
+update it, run `git pull` in the clone. When a kit or sbx-broker gets a new capability, the same change updates
+`topics/kits.md`: the pin is the commit of `origin/main` of the kit repo, and the "Last updated" line gets the date.
 
 ## Tests
 

@@ -1,0 +1,36 @@
+# The project file of <project>: <projects root>/<project>/sbxenv.yaml. Start a task with:
+#   sbx-task new <project> <task> [branch]
+# sbx-task passes task, branch and portBase, and portN = portBase + N for each portN declared here.
+# The skill fills each <placeholder> and the lines marked "the skill adds". Never a secret value in this file.
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+  port0: {required: true}        # the skill adds port1 to port9 for more Mac ports
+kits:
+  - docker.io/docker/sbx-kit-claude:latest # the base image decides the Claude Code version, not this tag
+  # The skill adds one entry per layer, pinned, from topics/kits.md:
+  # - git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<sha>
+# The skill fills the repo path: a plain path, relative to this file or absolute, outside the project folder.
+# Isolated mode (the default): the VM works on a clone.
+workspace:
+  path: ../<repo>
+  clone: true
+# Shared mode, only when the owner picks it after the skill names its risk (topics/setup.md):
+# workspace: ../<repo>
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+  # The skill adds sbx-broker base URLs and placeholders here (topics/broker.md), never a value.
+ports:
+  - sandbox: <port>              # the skill fills the dev server's port in the sandbox
+    host: ${{ env.args.port0 }}
+# The skill adds secrets, bindings and lifecycle lines only from a kit row of topics/kits.md. With any of them, every
+# create runs without --yes, and sbx asks the owner.
+sandboxOptions:
+  # The base image: build.sh in sbx-stack-base builds it and loads it into sbx as a template.
+  template: sbx-stack-base:0
+  pullPolicy: never
+  skills: "off"

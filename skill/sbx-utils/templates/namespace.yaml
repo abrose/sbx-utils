@@ -1,0 +1,27 @@
+# An sbx-broker namespace: the secrets and services of one project.
+# The broker reads this file again within about 2 s of a change.
+# Reference: https://github.com/abrose/sbx-broker/blob/main/docs/configuration.md
+#
+# The skill writes it to ~/.config/sbx-broker/namespaces/<ns>.yaml after `sbx-broker init <ns>`, and only after the
+# owner has read it: the broker runs the fetch commands when it reads the file. The file holds fetch commands,
+# never values. The owner runs `sbx-broker refresh`.
+
+secrets:
+  <secret>:                      # the placeholder is sbxb_<ns>_<secret> (each - as _)
+    command: ["<fetch command>", "<arg>"]   # an argv list; the program by its absolute path
+
+http:
+  - name: <route>
+    listen: <port>               # the broker's port for this route, 1024 to 65535
+    upstream: https://<host>
+
+# Only for a Postgres login; delete the section otherwise.
+# postgres:
+#   listen: <port>
+#   databases:
+#     <alias>:                   # the database name in the app's URL
+#       upstream: <host>:<port>
+#       dbname: <db>
+#       user: <user>
+#       password: <secret>       # a secret name of this namespace
+#       require-auth: scram-sha-256
