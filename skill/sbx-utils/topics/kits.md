@@ -6,7 +6,7 @@ The only source of kits for a project file. Each pin is the commit of `origin/ma
 Every project file starts with the agent kit `docker.io/docker/sbx-kit-claude:latest` (the base image decides the
 Claude Code version, not this tag). The layers follow it.
 
-A layer that is not in this table has no kit: write a missing-kit report (topic `report`), and install nothing in
+A layer that is not in this table has no kit: write a missing-kit report (topic [report](report.md)), and install nothing in
 its place.
 
 | Kit | What it gives | Args | Host scripts and owner steps | Pin |

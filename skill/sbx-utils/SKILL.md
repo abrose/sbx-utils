@@ -27,8 +27,8 @@ sandbox. It holds no project facts: they stay in the project folder.
 7. Keep project files outside every sandbox mount and outside the folder that holds the sbx repo clones.
 
 **What you run yourself:** read-only checks (`command -v`, `type -a sbx`, `sbx-instance list|which|check`,
-`sbx ls`, `sbx template ls`, `sbx-task ls`, `sbx policy log`, `sbx-broker log`, `git`, `yq`), file edits of project
-files, and `sbx-broker init <ns>`. **What you print for the owner:** every command that creates, changes or removes a
+`sbx version`, `sbx ls`, `sbx template ls`, `sbx-task ls`, `sbx policy log`, `sbx-broker log`, `sbx-report-check`,
+`git`, `yq`), file edits of project files, and `sbx-broker init <ns>`. **What you print for the owner:** every command that creates, changes or removes a
 sandbox, an instance, a setting, a secret or a Mac service, every host script, every approval, and every
 `sbx-task new|rm|template`.
 
@@ -44,12 +44,13 @@ it in a setup script"): topic [pushback](topics/pushback.md).
 | Add a layer | A project needs a new kit (a language, Docker, GitHub, a browser) | [tasks](topics/tasks.md) |
 | Parallel tasks | "Start three tasks for these tickets" | [tasks](topics/tasks.md) |
 | Task care | List, attach, remove a task; `new` warns about an old base | [tasks](topics/tasks.md) |
-| Debug | Something fails in sbx, a kit, sbx-broker or `sbx-task` | `topics/debug.md` |
+| Debug | Something fails in sbx, a kit, sbx-broker or `sbx-task` | [debug](topics/debug.md) |
 | Update | The kit catalog has a new pin or a new kit | [tasks](topics/tasks.md) |
 
 Reference topics: [kits](topics/kits.md) (the catalog, the only source of kits), [broker](topics/broker.md)
-(sbx-broker namespaces), `topics/report.md` (the sanitized report: a missing kit, a bug in a kit, sbx-broker or
-`sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [namespace.yaml](templates/namespace.yaml).
+(sbx-broker namespaces), [report](topics/report.md) (the sanitized report: a missing kit, a bug in a kit, sbx-broker
+or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [namespace.yaml](templates/namespace.yaml),
+[report.md](templates/report.md).
 
 ## Quick facts
 

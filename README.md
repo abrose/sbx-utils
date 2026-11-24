@@ -113,7 +113,9 @@ back as a sanitized report.
 | `skill/sbx-utils/topics/kits.md` | The kit catalog: what each kit gives, its args, host scripts and pinned commit |
 | `skill/sbx-utils/topics/broker.md` | sbx-broker namespaces |
 | `skill/sbx-utils/topics/pushback.md` | The answers when the owner asks to skip a rule |
-| `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml` and of an sbx-broker namespace file |
+| `skill/sbx-utils/topics/debug.md` | The debug checks, in order |
+| `skill/sbx-utils/topics/report.md` | The sanitized report and `sbx-report-check` |
+| `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml`, of an sbx-broker namespace file and of a report |
 
 `install.sh --skills <claude config folder>` links the folder into `<claude config folder>/skills/sbx-utils`. To
 update it, run `git pull` in the clone. When a kit or sbx-broker gets a new capability, the same change updates

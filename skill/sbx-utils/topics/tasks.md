@@ -78,7 +78,7 @@ A request such as "three tasks for these tickets" becomes one task per item.
 
 ## Add a layer
 
-1. Find the layer in [kits](kits.md). Not there: write a missing-kit report (`topics/report.md`) and stop for that
+1. Find the layer in [kits](kits.md). Not there: write a missing-kit report ([report](report.md)) and stop for that
    layer. No install lines, no apt lines, no network rules in its place.
 2. Write the proposed file as `sbxenv.yaml.new` in the project folder (never in a repo or another folder that a
    sandbox can write): the kit entry with its pin and args, and the project file lines of its row (`secrets`,

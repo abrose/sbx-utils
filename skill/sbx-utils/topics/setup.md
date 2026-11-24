@@ -34,7 +34,7 @@ Ask the owner, one question at a time:
    own. Each layer must be a row of [kits](kits.md).
 5. **The workspace mode.** Isolated is the default for a project with one repo. Several repos: shared mode on the
    folder that holds them, after you name its risk (below); when the owner wants isolation for several repos, write
-   a report (`topics/report.md`) as for a missing kit.
+   a report ([report](report.md)) as for a missing kit.
 6. **Secrets and their source commands.** The name of each secret and the command that prints it on the Mac
    (`gopass show -o <path>`, `op read <ref>`, `security find-generic-password -w ...`). Never the value.
 7. **Where each secret goes.** A secret that a kit row of [kits](kits.md) covers (the GitHub token, a Claude token)
@@ -46,7 +46,7 @@ Ask the owner, one question at a time:
 ### 2. Pick the kits
 
 Take each kit, its args and its project file lines from [kits](kits.md). A layer that is not in the catalog has no
-kit: write a missing-kit report (`topics/report.md`) and stop there for that layer. Never put install commands, apt
+kit: write a missing-kit report ([report](report.md)) and stop there for that layer. Never put install commands, apt
 lines or network rules into the project file or its `setup/` scripts in place of a kit.
 
 ### 3. The folder layout
@@ -123,4 +123,4 @@ where it runs. Leave out the lines of layers the project does not have.
 
 Never add `--yes` or `--force` to get around a prompt.
 
-When a step fails, go to `topics/debug.md`.
+When a step fails, go to [debug](debug.md).

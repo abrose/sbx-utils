@@ -4,7 +4,7 @@
 app in the sandbox holds placeholders; the broker swaps in the real values on the way out and scrubs them from HTTP
 answers. It swaps headers, Basic auth, bodies, the path and query, and Postgres logins. Every secret that no kit row
 of [kits](kits.md) covers goes through the broker; when the broker cannot carry it either, write a report
-(`topics/report.md`). Never write a `secrets` or `bindings` block of your own into the project file.
+([report](report.md)). Never write a `secrets` or `bindings` block of your own into the project file.
 
 The file format, ports and Postgres entries: [docs/configuration.md](https://github.com/abrose/sbx-broker/blob/main/docs/configuration.md).
 The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/cli.md).
@@ -42,7 +42,7 @@ The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/
    of the project file. A database URL:
    `postgres://<user>:sbxb_<ns>_<secret>@host.docker.internal:<port>/<alias>?sslmode=disable`.
 7. **The ports in the sandbox:** a route needs the runtime rule `localhost:<port>` in a kit. No catalog kit carries
-   it (topic [kits](kits.md)): list the ports for the owner and write a report (`topics/report.md`). Never approve
+   it (topic [kits](kits.md)): list the ports for the owner and write a report ([report](report.md)). Never approve
    the request by hand and never run `sbx policy allow`.
 
 ## What the app sees
