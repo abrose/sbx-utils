@@ -571,6 +571,8 @@ test_workspace_above_refused() {
 }
 
 test_workspace_messy_refused() {
+  # x exists: a ".." after a folder that does not exist is refused on its own (see missing_dotdot).
+  mkdir -p "$SBX_PROJECTS/demo/x"
   refused_workspace ./x/../ws/
 }
 
@@ -589,7 +591,11 @@ test_paths_helpers() (
   # A subshell, so the functions do not leak into the other tests.
   # shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
   . "$root/lib/paths.sh"
-  assert_eq "/nope/a/c" "$(norm_path /nope//a/./b/../c/)"
+  assert_eq "/nope/a/b/c" "$(norm_path /nope//a/./b/c/)"
+  rc=0
+  got=$(norm_path /nope/a/../b) || rc=$?
+  assert_eq 4 "$rc"
+  assert_eq /nope/a "$got"
   assert_eq / "$(norm_path /)"
   assert_eq / "$(norm_path /..)"
   mkdir -p "$tmp/real" && ln -s real "$tmp/link"
@@ -619,6 +625,34 @@ test_workspace_link_dotdot_refused() {
   mkdir -p "$SBX_PROJECTS/demo/sub" "$tmp/out"
   ln -s "$SBX_PROJECTS/demo/sub" "$tmp/out/link"
   refused_workspace "$tmp/out/link/.."
+}
+
+test_workspace_missing_dotdot_link_refused() {
+  local rc=0 err
+  mkdir -p "$SBX_PROJECTS/demo/sub" "$tmp/out"
+  ln -s "$SBX_PROJECTS/demo/sub" "$tmp/out/link"
+  set_workspace "$tmp/out/missing/../link/.."
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"climbs out of a folder that does not exist; write a plain path"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+test_workspace_missing_dotdot_refused() {
+  local rc=0 err
+  set_workspace ../missing/..
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"climbs out of a folder that does not exist"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+test_workspace_plain_missing_tail_ok() {
+  set_workspace ../new-ws/sub
+  "$sbx_task" new --yes demo t1
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
 }
 
 test_workspace_dangling_link_refused() {

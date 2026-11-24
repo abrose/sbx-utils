@@ -188,6 +188,7 @@ check_workspace() {
   esac
   abs=$(norm_path "$abs") || rc=$?
   [ "$rc" -ne 2 ] || die "$file: the workspace $ws goes through a broken link ($abs)"
+  [ "$rc" -ne 4 ] || die "$file: the workspace $ws climbs out of a folder that does not exist; write a plain path"
   [ "$rc" -eq 0 ] || die "$file: cannot resolve the workspace $ws"
   ! overlaps "$abs" "$dir" ||
     die "$file: the workspace $ws overlaps the project folder $dir; keep repos outside the project folder"

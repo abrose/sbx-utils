@@ -2,8 +2,9 @@
 # Path helpers, sourced by bin/sbx-task. They read no global and set none.
 
 # norm_path <absolute path>: prints the physical path (pwd -P) of the part that exists, component by component, so a
-# link is followed before the ".." after it. The rest, which does not exist, is resolved lexically ("." and "..",
-# double and trailing slashes). Returns 2 and prints the link when a component is a link that points nowhere.
+# link is followed before the ".." after it. The rest, which does not exist, is appended as written (no "." and
+# double or trailing slashes). Returns 2 and prints the link when a component is a link that points nowhere; returns 4
+# and prints the path so far when a ".." follows a component that does not exist.
 norm_path() {
   local rest=${1#/} seg cur="" lexical=0 next
   while [ -n "$rest" ]; do
@@ -26,8 +27,12 @@ norm_path() {
       fi
       lexical=1
     fi
+    # No later component can exist after a missing one, unless a ".." climbs back: refuse that "..".
     case $seg in
-      ..) cur=${cur%/*} ;;
+      ..)
+        echo "${cur:-/}"
+        return 4
+        ;;
       *) cur=$cur/$seg ;;
     esac
   done
