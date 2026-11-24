@@ -909,6 +909,79 @@ test_rm_clone_force_skips_fetch() {
   assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/cl/sbxenv.yaml"
 }
 
+# git_spy: puts a git wrapper first in PATH. It logs each fetch to $tmp/fetch.log, and fails the fetch whose number is in
+# $FETCH_FAIL_AT.
+git_spy() {
+  local real
+  real=$(command -v git)
+  mkdir -p "$tmp/spy"
+  : >"$tmp/fetch.log"
+  cat >"$tmp/spy/git" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *" fetch "*)
+    echo "\$*" >>"$tmp/fetch.log"
+    [ "\$(wc -l <"$tmp/fetch.log" | tr -d ' ')" != "\${FETCH_FAIL_AT:-0}" ] || exit 1
+    ;;
+esac
+exec "$real" "\$@"
+EOF
+  chmod +x "$tmp/spy/git"
+  export PATH=$tmp/spy:$PATH
+}
+
+test_rm_clone_fetch_line_and_twice() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  git_spy
+  "$sbx_task" rm --yes t1 >/dev/null
+  assert_eq 2 "$(wc -l <"$tmp/fetch.log" | tr -d ' ')"
+  case $(head -n 1 "$tmp/fetch.log") in
+    *"fetch --quiet --no-tags --no-recurse-submodules sandbox-t1 +refs/heads/*:refs/sandboxes/t1/*") ;;
+    *) fail "fetch line: $(head -n 1 "$tmp/fetch.log")" ;;
+  esac
+  assert_eq "$(head -n 1 "$tmp/fetch.log")" "$(tail -n 1 "$tmp/fetch.log")"
+}
+
+test_rm_clone_fetch_ignores_remote_config() {
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  git -C "$repo" config --unset-all remote.sandbox-t1.fetch
+  git -C "$repo" config --add remote.sandbox-t1.fetch "+refs/heads/*:refs/remotes/sandbox-t1/*"
+  "$sbx_task" rm --yes t1 >/dev/null
+  git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is missing"
+}
+
+test_rm_clone_second_fetch_fails_refuses() {
+  local rc=0 out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  git_spy
+  export FETCH_FAIL_AT=2
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in "cannot fetch the work of t1 into "*"(git fetch sandbox-t1 failed); 'sbx-task rm --force' skips the check") ;; *) fail "output: $out" ;; esac
+  assert_log_lacks "^env rm"
+  [ -n "$(git -C "$repo" remote)" ] || fail "the remote was removed after a refusal"
+}
+
+test_rm_clone_empty_refs_refuses() {
+  local rc=0 out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  git_q init --bare "$tmp/empty.git"
+  git -C "$repo" remote add sandbox-t1 "$tmp/empty.git"
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "no branch of t1 is saved in $(cd "$repo" && pwd -P) under refs/sandboxes/t1/; 'sbx-task rm --force' skips the check" "$out"
+  assert_log_lacks "^env rm"
+  assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
+  [ -n "$(git -C "$repo" remote)" ] || fail "the remote was removed after a refusal"
+}
+
 test_rm_clone_bad_flag_refused() {
   local flag rc err
   for flag in '"yes"' 1 'x: &c true, clone: *c' '!custom true' 'null'; do

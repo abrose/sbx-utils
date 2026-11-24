@@ -301,8 +301,7 @@ cmd_rm() {
       repo=$(resolve_workspace "$file" "$PROJECT") || exit 1
       [ -n "$repo" ] || die "$file: cannot read the workspace; write it as a plain path"
       # sbx adds the remote sandbox-<task> to the repo; the fetch brings the branches of the VM to the Mac.
-      git -C "$repo" fetch --quiet "sandbox-$task" >/dev/null 2>&1 ||
-        die "cannot fetch the work of $task into $repo (git fetch sandbox-$task failed); 'sbx-task rm --force' skips the check"
+      fetch_work "$repo"
       mode=(clone)
     fi
     out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" sh ${mode[@]+"${mode[@]}"} 2>&1) || rc=$?
@@ -319,9 +318,22 @@ cmd_rm() {
   [ "$yes" -eq 0 ] || [ -z "${OVERLAY:-}" ] || guard_yes "$OVERLAY"
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
+  if [ "${#mode[@]}" -gt 0 ]; then
+    # A commit made in the VM after the first fetch (a running agent) must not be lost: fetch again, right before rm.
+    fetch_work "$repo"
+    [ -n "$(git -C "$repo" for-each-ref refs/sandboxes/"$task"/ 2>/dev/null)" ] ||
+      die "no branch of $task is saved in $repo under refs/sandboxes/$task/; 'sbx-task rm --force' skips the check"
+  fi
   psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"
   release
   [ "${#mode[@]}" -eq 0 ] || saved_work "$repo"
+}
+
+# fetch_work <repo>: brings the branch heads of the VM into refs/sandboxes/<task>/. The VM is untrusted, so only
+# heads, in the task's namespace: no tags, no submodule recursion, whatever the remote's own config says.
+fetch_work() {
+  git -C "$1" fetch --quiet --no-tags --no-recurse-submodules "sandbox-$task" "+refs/heads/*:refs/sandboxes/$task/*" >/dev/null 2>&1 ||
+    die "cannot fetch the work of $task into $1 (git fetch sandbox-$task failed); 'sbx-task rm --force' skips the check"
 }
 
 # After a clone-mode rm: say where the branches are, and drop the remote sandbox-<task> if sbx left it in the repo.
