@@ -15,6 +15,8 @@ case $projects in
     fi
     ;;
 esac
+# shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
+. "$here/../lib/paths.sh"
 tasks=$state/tasks
 ports=$state/ports
 name_re='^[a-z0-9][a-z0-9-]{0,40}$'
@@ -170,6 +172,22 @@ guard_yes() {
   done
 }
 
+# Refuses a project file whose workspace is the project folder, below it or above it: the folder holds the project
+# file and the secrets setup, and a task must not mount or clone them.
+check_workspace() {
+  local file=$1 dir ws abs
+  ws=$(workspace_of "$file") || die "cannot read project file: $file"
+  [ -n "$ws" ] || return 0
+  dir=$(norm_path "$(project_dir "$2")") || die "cannot resolve the project folder of $2"
+  case $ws in
+    /*) abs=$ws ;;
+    *) abs=$dir/$ws ;;
+  esac
+  abs=$(norm_path "$abs") || die "$file: cannot resolve the workspace $ws"
+  ! overlaps "$abs" "$dir" ||
+    die "$file: the workspace $ws overlaps the project folder $dir; keep repos outside the project folder"
+}
+
 cmd_new() {
   local yes=0 project branch file sbx_force=()
   if [ "${1:-}" = --yes ]; then
@@ -192,6 +210,7 @@ cmd_new() {
   PROJECT=$project
   instance_here "$project"
   yq -r '.args // {} | keys | .[]' "$file" >/dev/null 2>&1 || die "cannot read project file: $file"
+  check_workspace "$file" "$project"
   [ "$yes" -eq 0 ] || guard_yes "$file"
   [ ! -e "$tasks/$task.env" ] || die "task exists: $task"
   ! has_sandbox "$task" || die "sandbox exists: $task (not a task of sbx-task); pick another name"
@@ -259,8 +278,6 @@ cmd_rm() {
     echo "no sandbox $task; its state is released"
     return 0
   fi
-  [ "$yes" -eq 0 ] || guard_yes "$(project_file "$PROJECT")"
-  [ "$yes" -eq 0 ] || [ -z "${OVERLAY:-}" ] || guard_yes "$OVERLAY"
   if [ "$force" -eq 0 ]; then
     out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" 2>&1) || rc=$?
     if [ "$rc" -eq 1 ] && [ -n "$out" ]; then
@@ -271,6 +288,9 @@ cmd_rm() {
     fi
     [ "$rc" -eq 0 ] || die "cannot check $task for unpushed work (sbx exec exit $rc); 'sbx-task rm --force' skips the check"
   fi
+  # The guards run last: sandbox code runs in the unpushed-work check, and the files must not change after the guard.
+  [ "$yes" -eq 0 ] || guard_yes "$(project_file "$PROJECT")"
+  [ "$yes" -eq 0 ] || [ -z "${OVERLAY:-}" ] || guard_yes "$OVERLAY"
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
   psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"

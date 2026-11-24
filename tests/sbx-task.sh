@@ -531,6 +531,97 @@ test_relative_projects_root() {
   assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $tmp/projects/demo/sbxenv.yaml"
 }
 
+test_rm_yes_guard_after_unpushed_check() {
+  local rc=0 err
+  host_project $'secrets:\n  gitlab:\n    command: echo x'
+  "$sbx_task" new host t1
+  err=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"has the key 'secrets'"*) ;; *) fail "stderr: $err" ;; esac
+  grep -q '^exec t1 sh -c' "$STUB_LOG" || fail "the unpushed check did not run before the guard"
+  assert_log_lacks "^env rm"
+}
+
+# set_workspace <value>: the demo project file names this workspace.
+set_workspace() {
+  printf 'workspace: %s\n' "$1" >>"$SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+# refused_workspace <value>: new refuses the workspace as overlapping the project folder, before any sbx call.
+refused_workspace() {
+  local rc=0 err
+  set_workspace "$1"
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"overlaps the project folder"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+test_workspace_inside_refused() {
+  refused_workspace ./ws
+}
+
+test_workspace_same_refused() {
+  refused_workspace .
+}
+
+test_workspace_above_refused() {
+  refused_workspace ..
+}
+
+test_workspace_messy_refused() {
+  refused_workspace ./x/../ws/
+}
+
+test_workspace_map_refused() {
+  refused_workspace '{path: ./ws, clone: true}'
+}
+
+test_workspace_message() {
+  local err
+  set_workspace ./ws
+  err=$("$sbx_task" new --yes demo t1 2>&1) || true
+  assert_eq "$SBX_PROJECTS/demo/sbxenv.yaml: the workspace ./ws overlaps the project folder $(cd "$SBX_PROJECTS/demo" && pwd -P); keep repos outside the project folder" "$err"
+}
+
+test_paths_helpers() {
+  # shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
+  . "$root/lib/paths.sh"
+  assert_eq "/nope/a/c" "$(norm_path /nope//a/./b/../c/)"
+  assert_eq / "$(norm_path /)"
+  assert_eq / "$(norm_path /..)"
+  mkdir -p "$tmp/real" && ln -s real "$tmp/link"
+  assert_eq "$(cd "$tmp/real" && pwd -P)/new" "$(norm_path "$tmp/link/new")"
+  overlaps /a/b /a/b || fail "equal paths overlap"
+  overlaps /a/b/c /a/b || fail "below overlaps"
+  overlaps /a /a/b || fail "above overlaps"
+  overlaps / /a || fail "root overlaps"
+  ! overlaps /a/bc /a/b || fail "a sibling with a common prefix does not overlap"
+  printf 'workspace: x\n' >"$tmp/s.yaml"
+  printf 'workspace: {path: y}\n' >"$tmp/m.yaml"
+  printf 'agent: a\n' >"$tmp/n.yaml"
+  assert_eq "x y" "$(workspace_of "$tmp/s.yaml") $(workspace_of "$tmp/m.yaml")"
+  assert_eq "" "$(workspace_of "$tmp/n.yaml")"
+}
+
+test_workspace_sibling_ok() {
+  set_workspace ../demo-ws
+  "$sbx_task" new --yes demo t1
+  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_workspace_absolute_ok() {
+  set_workspace "$tmp/outside"
+  "$sbx_task" new --yes demo t1
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_no_workspace_ok() {
+  "$sbx_task" new --yes demo t1
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
 git_q() {
   git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main "$@" >/dev/null 2>&1
 }

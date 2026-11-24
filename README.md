@@ -9,6 +9,7 @@ and removes one sandbox per task of a project.
 |---|---|
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
+| `lib/paths.sh` | Path helpers: `norm_path`, `workspace_of`, `overlaps` |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
 | `tests/stub/sbx`, `tests/stub/sbx-instance` | The stubs of `sbx` and `sbx-instance` the tests put on the path |
 | `tests/e2e.sh` | End-to-end test against real sandboxes |
@@ -35,7 +36,10 @@ instance. Each task gets a block of 10 Mac ports from 30000 up; a project file m
 `secrets` or `lifecycle`: run those without `--yes` in a terminal, so sbx asks the owner before it runs a host command.
 
 `rm` refuses when the project folder of a task is gone or names another instance; to drop such a task, put the
-project folder back, or delete its record `tasks/<task>.env` and its port block file below the state folder.
+project folder back, or delete its record `tasks/<task>.env` and its port block file `<state>/ports/<portBase>`.
+
+`new` refuses a project file whose `workspace` (a string, or `workspace.path`) is the project folder, below it or above
+it; keep repos outside the project folder.
 
 `new` refuses a name that sbx already uses. `rm` releases the state of a task whose sandbox is gone, without a call to
 `sbx env`.
@@ -48,7 +52,7 @@ the project file and wins.
 
 ```bash
 bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
-shellcheck -x bin/sbx-task lib/unpushed.sh tests/*.sh tests/stub/sbx
+shellcheck -x bin/sbx-task lib/*.sh tests/*.sh tests/stub/sbx
 ```
 
 `tests/e2e.sh` creates real sandboxes. Run it only on purpose. It needs the base template that `examples/hello` names

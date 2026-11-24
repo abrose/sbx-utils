@@ -13,12 +13,17 @@ tag=sbx-stack-check-hello:latest
 mkdir -p "$root/scratchpad"
 tmp=$(mktemp -d "$root/scratchpad/e2e.XXXXXX")
 export SBX_PROJECTS=$tmp/projects SBX_STACK_STATE=$tmp/state
-ws=$SBX_PROJECTS/check-hello/workspace
+ws=$SBX_PROJECTS/hello-workspace
+
+# in_project <command>...: runs the command in the project folder, so sbx uses the instance that its .sbx-instance names.
+in_project() {
+  (cd "$SBX_PROJECTS/check-hello" && "$@")
+}
 
 cleanup() {
   "$sbx_task" rm --force --yes check-e2e-a >/dev/null 2>&1 || true
   "$sbx_task" rm --force --yes check-e2e-b >/dev/null 2>&1 || true
-  sbx template rm --force "$tag" >/dev/null 2>&1 || true
+  in_project sbx template rm --force "$tag" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -55,7 +60,7 @@ cp -R "$root/examples/hello" "$SBX_PROJECTS/check-hello"
 printf 'check\n' >"$SBX_PROJECTS/check-hello/.sbx-instance"
 base=${SBX_E2E_TEMPLATE:-$(yq -r '.sandboxOptions.template // ""' "$SBX_PROJECTS/check-hello/sbxenv.yaml")}
 [ -n "$base" ] || fail "examples/hello/sbxenv.yaml names no template"
-loaded=$(sbx template ls | awk 'NR > 1 {print $1 ":" $2}') || fail "cannot list the templates (sbx template ls failed)"
+loaded=$(in_project sbx template ls | awk 'NR > 1 {print $1 ":" $2}') || fail "cannot list the templates (sbx template ls failed)"
 if ! grep -qxF -e "$base" -e "docker.io/library/$base" <<<"$loaded"; then
   echo "run build.sh in sbx-stack-base first: $base is not loaded" >&2
   exit 1
@@ -71,7 +76,7 @@ time_a=$(timed_new check-e2e-a)
 [ "$(image_of check-e2e-a)" = "$base" ] || fail "check-e2e-a starts from $base, not from '$(image_of check-e2e-a)'"
 pass "sbx-task new check-hello check-e2e-a from $base (${time_a}s)"
 
-sbx exec check-e2e-a sh -c 'git -C work switch -q -c e2e && git -C work commit -q --allow-empty -m x' >/dev/null
+in_project sbx exec check-e2e-a sh -c 'git -C work switch -q -c e2e && git -C work commit -q --allow-empty -m x' >/dev/null
 rc=0
 out=$("$sbx_task" rm --yes check-e2e-a 2>&1) || rc=$?
 if [ "$rc" -ne 1 ] || ! grep -q '^work: ' <<<"$out"; then
@@ -79,9 +84,9 @@ if [ "$rc" -ne 1 ] || ! grep -q '^work: ' <<<"$out"; then
 fi
 pass "rm refuses unpushed work: $out"
 
-sbx exec check-e2e-a git -C work push -q -u origin HEAD >/dev/null 2>&1 || fail "push from the VM"
+in_project sbx exec check-e2e-a git -C work push -q -u origin HEAD >/dev/null 2>&1 || fail "push from the VM"
 "$sbx_task" rm --yes check-e2e-a >/dev/null || fail "rm after the push"
-! sbx ls | awk '{print $1}' | grep -qx check-e2e-a || fail "check-e2e-a is gone"
+! in_project sbx ls | awk '{print $1}' | grep -qx check-e2e-a || fail "check-e2e-a is gone"
 pass "rm after the push, check-e2e-a is gone"
 
 t0=$SECONDS
