@@ -26,13 +26,16 @@ setup() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   export SBX_STACK_STATE=$tmp/state SBX_PROJECTS=$tmp/projects STUB_LOG=$tmp/stub.log STUB_SANDBOXES=$tmp/sandboxes
-  export STUB_TEMPLATES=$tmp/templates.json
+  export STUB_TEMPLATES=$tmp/templates.json STUB_CWD_LOG=$tmp/cwd.log
   export PATH=$root/tests/stub:$orig_path
-  unset STUB_EXEC_OUT STUB_EXEC_RC STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC
+  unset STUB_EXEC_OUT STUB_EXEC_RC STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC STUB_WHICH_RC
   : >"$STUB_LOG"
   : >"$STUB_SANDBOXES"
+  : >"$STUB_CWD_LOG"
   printf '[]\n' >"$STUB_TEMPLATES"
   mkdir -p "$SBX_PROJECTS/demo" "$SBX_PROJECTS/ports"
+  printf 'check\n' >"$SBX_PROJECTS/demo/.sbx-instance"
+  printf 'check\n' >"$SBX_PROJECTS/ports/.sbx-instance"
   cat >"$SBX_PROJECTS/demo/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
 agent: sbx-kit-claude
@@ -189,6 +192,7 @@ no_state() {
 test_new_broken_project_file_leaves_no_state() {
   local rc=0
   mkdir -p "$SBX_PROJECTS/bad"
+  printf 'check\n' >"$SBX_PROJECTS/bad/.sbx-instance"
   printf 'args: [unclosed\n' >"$SBX_PROJECTS/bad/sbxenv.yaml"
   "$sbx_task" new --yes bad t1 2>/dev/null || rc=$?
   assert_eq 1 "$rc"
@@ -220,6 +224,7 @@ test_rm_releases_task_without_sandbox() {
 
 host_project() {
   mkdir -p "$SBX_PROJECTS/host"
+  printf 'check\n' >"$SBX_PROJECTS/host/.sbx-instance"
   cat >"$SBX_PROJECTS/host/sbxenv.yaml" <<EOF
 schemaVersion: "1"
 agent: sbx-kit-claude
@@ -255,14 +260,20 @@ test_rm_yes_refuses_host_commands() {
 }
 
 tpl_args() {
-  echo "--name tpl-demo --env-arg task=tpl-demo --env-arg branch=tpl-demo --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  echo "--name demo-tpl --env-arg task=demo-tpl --env-arg branch=demo-tpl --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_template_task_name() {
+  "$sbx_task" template --yes demo >/dev/null
+  assert_log_has "env create --name demo-tpl --env-arg task=demo-tpl --env-arg branch=demo-tpl --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_log_has "template save demo-tpl sbx-stack-demo:latest"
 }
 
 test_template_calls_save() {
   "$sbx_task" template --yes demo >/dev/null
   assert_eq "env create $(tpl_args)
-stop tpl-demo
-template save tpl-demo sbx-stack-demo:latest
+stop demo-tpl
+template save demo-tpl sbx-stack-demo:latest
 env rm $(tpl_args)" "$(cat "$STUB_LOG")"
   assert_eq "sandboxOptions:
   template: sbx-stack-demo:latest
@@ -305,6 +316,7 @@ base_id() {
 # base_project <id>: the project "based" names the base template sbx-stack-base:0, loaded with this id.
 base_project() {
   mkdir -p "$SBX_PROJECTS/based"
+  printf 'check\n' >"$SBX_PROJECTS/based/.sbx-instance"
   cat >"$SBX_PROJECTS/based/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
 agent: sbx-kit-claude
@@ -389,6 +401,110 @@ test_rm_yes_refuses_overlay_with_host_commands() {
   assert_eq 1 "$rc"
   assert_log_lacks "^env rm --name t1 "
   assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_new_runs_sbx_in_project_folder() {
+  local want
+  mkdir -p "$tmp/elsewhere" && printf 'other\n' >"$tmp/elsewhere/.sbx-instance"
+  (cd "$tmp/elsewhere" && "$sbx_task" new --yes demo t1)
+  want=$(cd "$SBX_PROJECTS/demo" && pwd -P)
+  assert_eq "$want" "$(sort -u "$STUB_CWD_LOG")"
+}
+
+test_space_in_projects_root() {
+  local want
+  mv "$SBX_PROJECTS" "$tmp/my projects"
+  export SBX_PROJECTS="$tmp/my projects"
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" rm --yes t1
+  want=$(cd "$SBX_PROJECTS/demo" && pwd -P)
+  assert_eq "$want" "$(sort -u "$STUB_CWD_LOG")"
+  assert_log_has "env rm --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_new_refuses_project_without_marker() {
+  local rc=0 err
+  rm "$SBX_PROJECTS/demo/.sbx-instance"
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"no .sbx-instance in"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+test_new_refuses_when_which_fails() {
+  local rc=0 err
+  export STUB_WHICH_RC=64
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"sbx-instance which"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+  no_state
+}
+
+test_new_records_instance() {
+  "$sbx_task" new --yes demo t1
+  grep -qx 'INSTANCE=check' "$SBX_STACK_STATE/tasks/t1.env" || fail "no INSTANCE=check in the record"
+}
+
+test_run_refuses_changed_instance() {
+  local rc=0 err
+  "$sbx_task" new --yes demo t1
+  printf 'other\n' >"$SBX_PROJECTS/demo/.sbx-instance"
+  err=$("$sbx_task" run t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *check*other*) ;; *) fail "stderr: $err" ;; esac
+  assert_log_lacks "env run"
+}
+
+test_rm_refuses_changed_instance() {
+  local rc=0 err
+  "$sbx_task" new --yes demo t1
+  printf 'other\n' >"$SBX_PROJECTS/demo/.sbx-instance"
+  err=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *check*other*) ;; *) fail "stderr: $err" ;; esac
+  assert_log_lacks "env rm"
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+}
+
+test_old_record_without_instance() {
+  local rec=$SBX_STACK_STATE/tasks/t1.env
+  "$sbx_task" new --yes demo t1
+  grep -v '^INSTANCE=' "$rec" >"$rec.tmp"
+  mv "$rec.tmp" "$rec"
+  printf 'other\n' >"$SBX_PROJECTS/demo/.sbx-instance"
+  "$sbx_task" run t1
+  assert_log_has "env run --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+test_default_projects_root() {
+  local rc=0 err
+  unset SBX_PROJECTS
+  export HOME=$tmp/home
+  err=$("$sbx_task" new --yes demo t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "no project file: $tmp/home/.sbx-projects/demo/sbxenv.yaml" "$err"
+}
+
+test_rm_strips_control_chars() {
+  local rc=0 out
+  "$sbx_task" new --yes demo t1
+  export STUB_EXEC_OUT=$'\033[31mwork: x' STUB_EXEC_RC=1
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in *"work: x"*) ;; *) fail "output: $out" ;; esac
+  case $out in *$'\033'*) fail "output holds an ESC byte" ;; esac
+}
+
+test_rm_caps_output() {
+  local rc=0 out
+  "$sbx_task" new --yes demo t1
+  STUB_EXEC_OUT=$(seq 1 80)
+  export STUB_EXEC_OUT STUB_EXEC_RC=1
+  out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq 50 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
 }
 
 git_q() {

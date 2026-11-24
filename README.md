@@ -10,22 +10,25 @@ and removes one sandbox per task of a project.
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
-| `tests/stub/sbx` | The stub `sbx` the tests put on the path |
+| `tests/stub/sbx`, `tests/stub/sbx-instance` | The stubs of `sbx` and `sbx-instance` the tests put on the path |
 | `tests/e2e.sh` | End-to-end test against real sandboxes |
 | `examples/hello/sbxenv.yaml` | A small project file |
 
 ## Start a task
 
 ```bash
-sbx-task new <project> <task> [branch]     # reads $SBX_PROJECTS/<project>/sbxenv.yaml
+sbx-task new <project> <task> [branch]     # reads $SBX_PROJECTS/<project>/sbxenv.yaml, records the instance
 sbx-task run <task>                        # attach to the agent
 sbx-task ls
 sbx-task rm <task>                         # refuses while the workspace has unpushed work
-sbx-task template <project>                # save a fresh task as sbx-stack-<project>:latest
+sbx-task template <project>                # save the task <project>-tpl as sbx-stack-<project>:latest
 ```
 
-`SBX_PROJECTS` defaults to `~/workspace/docker-sbx/sbx-projects`, the state (tasks, port blocks, template overlays)
-to `~/.local/state/sbx-stack`. Each task gets a block of 10 Mac ports from 30000 up; a project file maps them with
+`SBX_PROJECTS` defaults to `~/.sbx-projects`, the state (tasks, port blocks, template overlays)
+to `~/.local/state/sbx-stack`. Each project folder holds a `.sbx-instance` file that names its sbx instance (see
+`sbx-instances`); `new` refuses a project without one. Run `sbx-task` from any folder: it runs sbx in the project
+folder. `new` records the instance in the task; `run` and `rm` refuse when the `.sbx-instance` now names another
+instance. Each task gets a block of 10 Mac ports from 30000 up; a project file maps them with
 `host: "${{ env.args.port0 }}"`.
 
 `--yes` passes `--force` to `sbx env`. `sbx-task` refuses it when the project file or the template overlay has

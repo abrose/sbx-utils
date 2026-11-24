@@ -3,7 +3,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 state=${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}
-projects=${SBX_PROJECTS:-$HOME/workspace/docker-sbx/sbx-projects}
+projects=${SBX_PROJECTS:-$HOME/.sbx-projects}
 tasks=$state/tasks
 ports=$state/ports
 name_re='^[a-z0-9][a-z0-9-]{0,40}$'
@@ -30,15 +30,43 @@ die() {
   exit 1
 }
 
+project_dir() {
+  echo "$projects/$1"
+}
+
 project_file() {
   echo "$projects/$1/sbxenv.yaml"
 }
 
+# Every sbx call runs in the project folder, so the sbx-instances wrapper finds the .sbx-instance there:
+# psbx <project> <sbx args>.
+psbx() {
+  local dir
+  dir=$(project_dir "$1")
+  shift
+  (cd "$dir" && sbx "$@")
+}
+
+# Sets $instance to the sbx instance that the project folder names.
+instance_here() {
+  local dir
+  dir=$(project_dir "$1")
+  instance=$(cd "$dir" && sbx-instance which 2>/dev/null) ||
+    die "cannot tell the instance of project $1 (sbx-instance which failed in $dir); is the sbx wrapper of sbx-instances first in PATH?"
+}
+
 load() {
   [[ $1 =~ $name_re ]] && [ -f "$tasks/$1.env" ] || die "no task: $1"
+  INSTANCE=
   # shellcheck disable=SC1090
   . "$tasks/$1.env"
   task=$1
+  [ -z "$INSTANCE" ] || {
+    instance_here "$PROJECT"
+    [ "$instance" = "$INSTANCE" ] ||
+      die "task $task was created in instance $INSTANCE, but $(project_dir "$PROJECT")/.sbx-instance now names $instance"
+  }
+  return 0
 }
 
 env_args() {
@@ -71,7 +99,7 @@ base_of() {
   local ref list id
   ref=$(yq -r '.sandboxOptions.template // ""' "$(project_file "$1")") || return 1
   [ -n "$ref" ] || return 0
-  list=$(sbx template ls --json) || return 1
+  list=$(psbx "$1" template ls --json) || return 1
   id=$(jq -r --arg r "$ref" \
     '[.[] | select(.repository + ":" + .tag | . == $r or . == "docker.io/library/" + $r) | .id][0] // ""' \
     <<<"$list") || return 1
@@ -108,7 +136,7 @@ release() {
 }
 
 sandboxes() {
-  sbx ls | awk 'NR > 1 {print $1}'
+  psbx "$PROJECT" ls | awk 'NR > 1 {print $1}'
 }
 
 has_sandbox() {
@@ -148,6 +176,10 @@ cmd_new() {
   [[ $project =~ $name_re ]] || die "bad project name: $project"
   file=$(project_file "$project")
   [ -f "$file" ] || die "no project file: $file"
+  [ -f "$(project_dir "$project")/.sbx-instance" ] ||
+    die "no .sbx-instance in $(project_dir "$project"): each project folder names its sbx instance"
+  PROJECT=$project
+  instance_here "$project"
   yq -r '.args // {} | keys | .[]' "$file" >/dev/null 2>&1 || die "cannot read project file: $file"
   [ "$yes" -eq 0 ] || guard_yes "$file"
   [ ! -e "$tasks/$task.env" ] || die "task exists: $task"
@@ -157,7 +189,6 @@ cmd_new() {
   PORT_BASE=
   trap release EXIT
   trap 'exit 130' INT TERM
-  PROJECT=$project
   BRANCH=$branch
   PORT_BASE=$(claim_port "$task") || {
     rm -f "$tasks/$task.env"
@@ -166,10 +197,11 @@ cmd_new() {
   OVERLAY=$(overlay_file "$project")
   [ "$no_overlay" -eq 0 ] && [ -f "$OVERLAY" ] || OVERLAY=
   [ "$yes" -eq 0 ] || [ -z "$OVERLAY" ] || guard_yes "$OVERLAY"
-  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\n' "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" >"$tasks/$task.env"
+  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\n' \
+    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" >"$tasks/$task.env"
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
-  if ! sbx env create "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}"; then
+  if ! psbx "$PROJECT" env create "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}"; then
     release
     die "sbx env create failed for $task; its port block is free again"
   fi
@@ -181,6 +213,7 @@ cmd_run() {
   [ $# -eq 1 ] || usage
   load "$1"
   env_args
+  cd "$(project_dir "$PROJECT")"
   exec sbx env run "${args[@]}" "${files[@]}"
 }
 
@@ -218,8 +251,10 @@ cmd_rm() {
   [ "$yes" -eq 0 ] || guard_yes "$(project_file "$PROJECT")"
   [ "$yes" -eq 0 ] || [ -z "${OVERLAY:-}" ] || guard_yes "$OVERLAY"
   if [ "$force" -eq 0 ]; then
-    out=$(sbx exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" 2>&1) || rc=$?
+    out=$(psbx "$PROJECT" exec "$task" sh -c "$(cat "$here/../lib/unpushed.sh")" 2>&1) || rc=$?
     if [ "$rc" -eq 1 ] && [ -n "$out" ]; then
+      # The text comes from inside the sandbox: no control characters, at most 50 lines.
+      out=$(LC_ALL=C tr -d '\000-\010\013-\037\177' <<<"$out" | head -n 50) || true
       printf '%s\n' "$out"
       exit 1
     fi
@@ -227,7 +262,7 @@ cmd_rm() {
   fi
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
-  sbx env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"
+  psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" || die "sbx env rm failed for $task; state kept"
   release
 }
 
@@ -240,11 +275,11 @@ cmd_template() {
   fi
   [ $# -eq 1 ] || usage
   project=$1
-  [[ tpl-$project =~ $name_re ]] || die "bad project name for a template: $project"
+  [[ $project-tpl =~ $name_re ]] || die "bad project name for a template: $project"
   tag=sbx-stack-$project:latest
   no_overlay=1
-  cmd_new ${yes[@]+"${yes[@]}"} "$project" "tpl-$project"
-  sbx stop "$task" && sbx template save "$task" "$tag" || rc=$?
+  cmd_new ${yes[@]+"${yes[@]}"} "$project" "$project-tpl"
+  psbx "$project" stop "$task" && psbx "$project" template save "$task" "$tag" || rc=$?
   if [ "$rc" -eq 0 ]; then
     base=$(base_of "$project") || rc=$?
   fi

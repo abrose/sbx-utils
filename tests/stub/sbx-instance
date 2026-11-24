@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The stub of the sbx-instances wrapper: `which` prints the first line of ./.sbx-instance, or refuses with 64.
+[ "${1:-}" = which ] || exit 2
+rc=${STUB_WHICH_RC:-0}
+[ "$rc" -eq 0 ] || exit "$rc"
+[ -f ./.sbx-instance ] || exit 64
+head -n 1 ./.sbx-instance

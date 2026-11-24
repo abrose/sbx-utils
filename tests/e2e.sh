@@ -8,14 +8,16 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 sbx_task=$root/bin/sbx-task
-tag=sbx-stack-hello:latest
-tmp=$(mktemp -d)
+tag=sbx-stack-check-hello:latest
+# A temp folder outside the home folder has no marker file, and the sbx wrapper refuses there.
+mkdir -p "$root/scratchpad"
+tmp=$(mktemp -d "$root/scratchpad/e2e.XXXXXX")
 export SBX_PROJECTS=$tmp/projects SBX_STACK_STATE=$tmp/state
-ws=$SBX_PROJECTS/hello/workspace
+ws=$SBX_PROJECTS/check-hello/workspace
 
 cleanup() {
-  "$sbx_task" rm --force --yes e2e-a >/dev/null 2>&1 || true
-  "$sbx_task" rm --force --yes e2e-b >/dev/null 2>&1 || true
+  "$sbx_task" rm --force --yes check-e2e-a >/dev/null 2>&1 || true
+  "$sbx_task" rm --force --yes check-e2e-b >/dev/null 2>&1 || true
   sbx template rm --force "$tag" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
@@ -36,9 +38,9 @@ git_q() {
 
 timed_new() {
   local t0=$SECONDS
-  "$sbx_task" new --yes hello "$1" >"$tmp/$1.log" 2>&1 || {
+  "$sbx_task" new --yes check-hello "$1" >"$tmp/$1.log" 2>&1 || {
     tail -20 "$tmp/$1.log"
-    fail "sbx-task new hello $1"
+    fail "sbx-task new check-hello $1"
   }
   echo $((SECONDS - t0))
 }
@@ -49,8 +51,9 @@ image_of() {
 }
 
 mkdir -p "$SBX_PROJECTS"
-cp -R "$root/examples/hello" "$SBX_PROJECTS/hello"
-base=${SBX_E2E_TEMPLATE:-$(yq -r '.sandboxOptions.template // ""' "$SBX_PROJECTS/hello/sbxenv.yaml")}
+cp -R "$root/examples/hello" "$SBX_PROJECTS/check-hello"
+printf 'check\n' >"$SBX_PROJECTS/check-hello/.sbx-instance"
+base=${SBX_E2E_TEMPLATE:-$(yq -r '.sandboxOptions.template // ""' "$SBX_PROJECTS/check-hello/sbxenv.yaml")}
 [ -n "$base" ] || fail "examples/hello/sbxenv.yaml names no template"
 loaded=$(sbx template ls | awk 'NR > 1 {print $1 ":" $2}') || fail "cannot list the templates (sbx template ls failed)"
 if ! grep -qxF -e "$base" -e "docker.io/library/$base" <<<"$loaded"; then
@@ -64,40 +67,40 @@ git_q -C "$ws/work" remote set-url origin ../remote.git
 git_q -C "$ws/work" commit --allow-empty -m init
 git_q -C "$ws/work" push -u origin HEAD
 
-time_a=$(timed_new e2e-a)
-[ "$(image_of e2e-a)" = "$base" ] || fail "e2e-a starts from $base, not from '$(image_of e2e-a)'"
-pass "sbx-task new hello e2e-a from $base (${time_a}s)"
+time_a=$(timed_new check-e2e-a)
+[ "$(image_of check-e2e-a)" = "$base" ] || fail "check-e2e-a starts from $base, not from '$(image_of check-e2e-a)'"
+pass "sbx-task new check-hello check-e2e-a from $base (${time_a}s)"
 
-sbx exec e2e-a sh -c 'git -C work switch -q -c e2e && git -C work commit -q --allow-empty -m x' >/dev/null
+sbx exec check-e2e-a sh -c 'git -C work switch -q -c e2e && git -C work commit -q --allow-empty -m x' >/dev/null
 rc=0
-out=$("$sbx_task" rm --yes e2e-a 2>&1) || rc=$?
+out=$("$sbx_task" rm --yes check-e2e-a 2>&1) || rc=$?
 if [ "$rc" -ne 1 ] || ! grep -q '^work: ' <<<"$out"; then
   fail "rm refuses unpushed work (exit $rc: $out)"
 fi
 pass "rm refuses unpushed work: $out"
 
-sbx exec e2e-a git -C work push -q -u origin HEAD >/dev/null 2>&1 || fail "push from the VM"
-"$sbx_task" rm --yes e2e-a >/dev/null || fail "rm after the push"
-! sbx ls | awk '{print $1}' | grep -qx e2e-a || fail "e2e-a is gone"
-pass "rm after the push, e2e-a is gone"
+sbx exec check-e2e-a git -C work push -q -u origin HEAD >/dev/null 2>&1 || fail "push from the VM"
+"$sbx_task" rm --yes check-e2e-a >/dev/null || fail "rm after the push"
+! sbx ls | awk '{print $1}' | grep -qx check-e2e-a || fail "check-e2e-a is gone"
+pass "rm after the push, check-e2e-a is gone"
 
 t0=$SECONDS
-"$sbx_task" template --yes hello >"$tmp/template.log" 2>&1 || {
+"$sbx_task" template --yes check-hello >"$tmp/template.log" 2>&1 || {
   tail -20 "$tmp/template.log"
-  fail "sbx-task template hello"
+  fail "sbx-task template check-hello"
 }
 time_tpl=$((SECONDS - t0))
-pass "sbx-task template hello (${time_tpl}s)"
+pass "sbx-task template check-hello (${time_tpl}s)"
 
-record=$SBX_STACK_STATE/templates/hello.base
+record=$SBX_STACK_STATE/templates/check-hello.base
 grep -qE "^$base sha256:[0-9a-f]{64}$" "$record" || fail "the template records $base and its image id in $record"
 pass "the template records $base and its image id"
 
-time_b=$(timed_new e2e-b)
-[ "$(image_of e2e-b)" = "$tag" ] || fail "e2e-b starts from $tag, not from '$(image_of e2e-b)'"
-! grep -q '^sbx-task: the base of project' "$tmp/e2e-b.log" || fail "e2e-b warns about an old base"
-pass "sbx-task new hello e2e-b from $tag, with no old-base warning (${time_b}s)"
+time_b=$(timed_new check-e2e-b)
+[ "$(image_of check-e2e-b)" = "$tag" ] || fail "check-e2e-b starts from $tag, not from '$(image_of check-e2e-b)'"
+! grep -q '^sbx-task: the base of project' "$tmp/check-e2e-b.log" || fail "check-e2e-b warns about an old base"
+pass "sbx-task new check-hello check-e2e-b from $tag, with no old-base warning (${time_b}s)"
 
-"$sbx_task" rm --force --yes e2e-b >/dev/null || fail "rm --force e2e-b"
-pass "rm --force e2e-b"
+"$sbx_task" rm --force --yes check-e2e-b >/dev/null || fail "rm --force check-e2e-b"
+pass "rm --force check-e2e-b"
 echo "times: first task ${time_a}s, template ${time_tpl}s, task from the template ${time_b}s"

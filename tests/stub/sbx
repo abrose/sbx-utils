@@ -14,6 +14,9 @@ name_arg() {
   done
 }
 
+# Every call records its physical working folder, for the tests that check where sbx-task runs sbx.
+[ -z "${STUB_CWD_LOG:-}" ] || pwd -P >>"$STUB_CWD_LOG"
+
 if [ "$1" = ls ]; then
   echo "SANDBOX   AGENT   STATUS"
   cat "$sandboxes"
