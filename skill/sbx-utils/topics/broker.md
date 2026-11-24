@@ -2,8 +2,9 @@
 
 [sbx-broker](https://github.com/abrose/sbx-broker) runs on the Mac and keeps real credentials out of the sandbox. The
 app in the sandbox holds placeholders; the broker swaps in the real values on the way out and scrubs them from HTTP
-answers. Use it when the sbx built-in swap does not reach the credential: a body, Basic auth, the path or query, a
-Postgres login, or an upstream that echoes the secret. A plain header token can use sbx `secrets` instead.
+answers. It swaps headers, Basic auth, bodies, the path and query, and Postgres logins. Every secret that no kit row
+of [kits](kits.md) covers goes through the broker; when the broker cannot carry it either, write a report
+(`topics/report.md`). Never write a `secrets` or `bindings` block of your own into the project file.
 
 The file format, ports and Postgres entries: [docs/configuration.md](https://github.com/abrose/sbx-broker/blob/main/docs/configuration.md).
 The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/cli.md).
@@ -35,7 +36,7 @@ The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/
      a port with `lsof -nP -iTCP:<port> -sTCP:LISTEN`: no output means free.
 4. **Show the file** in full. After the owner agrees, write it with your file tools over the file that `init` made.
    Keep its mode 0600: the broker refuses a file that others can write.
-5. **The owner runs** `sbx-broker refresh` in the repo root.
+5. **The owner runs** `sbx-broker refresh` in the repo root, in their own terminal.
 6. **The app config:** the base URL `http://host.docker.internal:<port>` per route, and the placeholder
    `sbxb_<ns>_<secret>` (each `-` as `_`) in place of each secret. A placeholder is no secret: it may go into `env:`
    of the project file. A database URL:

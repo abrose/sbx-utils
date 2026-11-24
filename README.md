@@ -112,6 +112,7 @@ back as a sanitized report.
 | `skill/sbx-utils/topics/tasks.md` | Parallel tasks, task care, add a layer, update |
 | `skill/sbx-utils/topics/kits.md` | The kit catalog: what each kit gives, its args, host scripts and pinned commit |
 | `skill/sbx-utils/topics/broker.md` | sbx-broker namespaces |
+| `skill/sbx-utils/topics/pushback.md` | The answers when the owner asks to skip a rule |
 | `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml` and of an sbx-broker namespace file |
 
 `install.sh --skills <claude config folder>` links the folder into `<claude config folder>/skills/sbx-utils`. To

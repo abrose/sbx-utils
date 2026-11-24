@@ -12,16 +12,17 @@ sandbox. It holds no project facts: they stay in the project folder.
 ## Hard rules
 
 1. Never write a project fact (a project, repo, host, client, service or secret name, a port, a path) into the clone
-   of this skill, into a clone of another sbx repo (the kits, sbx-broker, sbx-instances, sbx-stack-base), or into a
-   report that the owner has not read.
+   of this skill, into anything in the folder that holds the sbx repo clones, or into a report that the owner has
+   not read.
 2. Never read a secret value. Never run a command that reads a secret store: a fetch command, `sbx-broker refresh`,
    a reveal, `sbx secret set`, a secret store CLI.
-3. Never pass `--force` or `--yes` to `sbx env` or `sbx-task` for a project file with `secrets` or `lifecycle`.
-   Never run `sbx policy allow`.
-4. Never write a project file inside a folder that a sandbox can write (a workspace, a repo, a shared mount).
-5. Never create a sandbox with secrets or host commands yourself. Print the command; the owner runs it with `!` in
-   Claude, so sbx asks the owner.
-6. Write the commands that fetch secrets (sbx `secrets`, sbx-broker fetch commands), never the values. The owner
+3. Never pass `--force` or `--yes` to `sbx env` or `sbx-task` for a project file with `secrets`, `bindings` or
+   `lifecycle`. Never run `sbx policy allow`.
+4. Never write a project file inside a folder that a sandbox can write (a workspace, a repo, a shared mount). The one
+   exception: `sbx-broker init <ns>` writes `.sbx-broker` into the repo root, and it holds only the namespace name.
+5. Never create a sandbox with secrets or host commands yourself. Print the command for the owner.
+6. Write the commands that fetch secrets, never the values. A secret reaches a sandbox through a kit row of
+   [kits](topics/kits.md) or through sbx-broker; never write a `secrets` or `bindings` block of your own. The owner
    runs everything that reads a secret store.
 7. Keep project files outside every sandbox mount and outside the folder that holds the sbx repo clones.
 
@@ -30,6 +31,9 @@ sandbox. It holds no project facts: they stay in the project folder.
 files, and `sbx-broker init <ns>`. **What you print for the owner:** every command that creates, changes or removes a
 sandbox, an instance, a setting, a secret or a Mac service, every host script, every approval, and every
 `sbx-task new|rm|template`.
+
+When the owner asks to skip a rule ("just add the rule", "run it with --force", "show me the secret", "just install
+it in a setup script"): topic [pushback](topics/pushback.md).
 
 ## Jobs
 
@@ -55,21 +59,14 @@ Reference topics: [kits](topics/kits.md) (the catalog, the only source of kits),
   project folder; run your own `sbx` checks there too, so they reach the same instance.
 - **Repos stay outside the project folder.** A sandbox mounts a repo or clones it, never the project folder.
   `sbx-task new` refuses a workspace that overlaps the project folder.
-- **The owner runs every command that has secrets, host commands or approvals,** with `!` in Claude (or in a
-  terminal). Print each such command on its own line, ready to copy.
+- **sbx asks before host commands and before `rm`; without a terminal it refuses, so these run in the owner's
+  terminal.** `!` in Claude has no terminal. Print each command that may prompt as a fenced block for the owner's
+  terminal: `sbx-task new` or `sbx-task template` for a file with `secrets`, `lifecycle` or `bindings`, every
+  `sbx-task rm`, `sbx-task run`, a host script or a secret command that prompts. `!` in Claude only for a command that
+  never prompts. Never suggest `--yes` or `--force` to get around a prompt.
 - **Task state:** `~/.local/state/sbx-stack` (`SBX_STACK_STATE`): `tasks/<task>.env`, `ports/<portBase>`,
   `templates/<project>.yaml`.
 - **Kit pin:** `git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<40-hex sha>`, from [kits](topics/kits.md)
   only.
 - **Base template:** `sbx-stack-base:0` with `pullPolicy: never`, built by
   [sbx-stack-base](https://github.com/abrose/sbx-stack-base).
-
-## When the owner pushes back
-
-| The request | Your answer |
-|---|---|
-| "Just add the rule" for a blocked host | Name the host and the method, and the kit that should own the rule. No kit has it: a report (`topics/report.md`). Never `sbx policy allow` |
-| "Run it with `--force`" or `--yes` | Not for a project file with `secrets` or `lifecycle`. The owner runs the command without it, and sbx asks |
-| "Show me the secret" | Never. The owner looks with the sbx-broker TUI (`enter`, then `r`, `y`) in a terminal of their own |
-| "Just install <language> in a setup script" | A layer with no kit in the catalog gets a missing-kit report and nothing else: no install lines, no apt lines, no network rules |
-| "Put the project file into the repo" | No. Project files live in the project folder, outside every sandbox mount |

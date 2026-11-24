@@ -8,12 +8,13 @@ nothing and change no setting.
 | You run | It passes when | Gap: the owner runs |
 |---|---|---|
 | `command -v yq jq git gitleaks shellcheck sbx-instance sbx-broker sbx-task sbx-report-check` | each prints a path | The missing tool: `brew install <tool>` for `yq`, `jq`, `gitleaks`, `shellcheck`; `./install.sh` in the clone of [sbx-instances](https://github.com/abrose/sbx-instances); `go install ./cmd/sbx-broker` in the clone of [sbx-broker](https://github.com/abrose/sbx-broker); `./install.sh --skills <claude config folder>` in the clone of sbx-utils |
-| `type -a sbx` | the first `sbx` is the link to `sbx-instances/bin/sbx` | `./install.sh` of sbx-instances, then `rehash` (zsh) or `hash -r` (bash) in each open shell |
+| `type -a sbx`, then `readlink <its first path>` | the first `sbx` is a link to `sbx-instances/bin/sbx` | `./install.sh` of sbx-instances, then `rehash` (zsh) or `hash -r` (bash) in each open shell |
 | `sbx-instance list` | it lists the instance that the project uses | `sbx-instance add <instance>`: the wizard signs the instance in to Docker and sets its network policy |
 | `sbx-instance check` | only `PASS` lines | the repair that the `FAIL` line names, often `sbx-instance add <instance>` |
 | `sbx-instance run <instance> -- template ls` | it lists `sbx-stack-base:0` | `bash build.sh --load` in the clone of [sbx-stack-base](https://github.com/abrose/sbx-stack-base) (`bash build.sh` when the Mac has no built image yet) |
 | `sbx-instance run <instance> -- settings ls` | `kit.allowedSources` holds `git+https://github.com/abrose/` | `sbx-instance run <instance> -- settings set kit.allowedSources '<JSON list>'`, with the entries the list holds now plus `"git+https://github.com/abrose/"` |
-| `launchctl print gui/$(id -u)/io.github.abrose.sbx-broker` (only for a project with sbx-broker) | `state = running` | `sbx-broker install`, from a shell whose `PATH` finds the secret store CLI |
+| `launchctl list \| grep io.github.abrose.sbx-broker` (only for a project with sbx-broker) | one line with a process id in its first column | `sbx-broker install`, from a shell whose `PATH` finds the secret store CLI |
+| `test -x <sbx-kit-docker clone>/host/sbx-docker-mirror` (only for a project with `sbx-kit-docker`) | it exits 0 | `git clone https://github.com/abrose/sbx-kit-docker.git` into a folder that no sandbox can write |
 
 The Claude login belongs to the instance. When Claude in a sandbox says `Not logged in`, the owner runs `/login` in
 that Claude session once; it holds for every sandbox of the instance.
@@ -31,13 +32,15 @@ Ask the owner, one question at a time:
    repos (the unpushed-work check of `sbx-task rm` looks two folders deep).
 4. **The language stack and the layers.** Node, Docker, GitHub, a browser for website tests, a Claude account of its
    own. Each layer must be a row of [kits](kits.md).
-5. **The workspace mode.** Isolated is the default. Shared only when the owner picks it, after you name its risk
-   (below).
+5. **The workspace mode.** Isolated is the default for a project with one repo. Several repos: shared mode on the
+   folder that holds them, after you name its risk (below); when the owner wants isolation for several repos, write
+   a report (`topics/report.md`) as for a missing kit.
 6. **Secrets and their source commands.** The name of each secret and the command that prints it on the Mac
    (`gopass show -o <path>`, `op read <ref>`, `security find-generic-password -w ...`). Never the value.
-7. **sbx-broker needs.** A service whose credential is not a plain header (a form or JSON body, Basic auth, a query
-   parameter), a Postgres login, or an upstream that echoes the secret: these go through sbx-broker (topic
-   [broker](broker.md)).
+7. **Where each secret goes.** A secret that a kit row of [kits](kits.md) covers (the GitHub token, a Claude token)
+   goes the way that row says. Every other secret goes through sbx-broker, which swaps headers too (topic
+   [broker](broker.md)). When the broker cannot carry it either, write a report. Never a `secrets` or `bindings`
+   block of your own in the project file.
 8. **Ports.** The dev servers that the owner opens on the Mac, and their ports in the sandbox.
 
 ### 2. Pick the kits
@@ -72,29 +75,52 @@ lines or network rules into the project file or its `setup/` scripts in place of
 | **Isolated** (default) | `workspace: { path: ..., clone: true }` | only the VM | full |
 | **Shared** | `workspace: <host repo path>` | the VM and the Mac (for example game development) | **less isolated**: the VM writes files that the Mac later runs (package scripts, git hooks, build files). The owner accepts this per project. The skill names the risk when a project picks this mode |
 
-In isolated mode the work lives in the VM until it is pushed: `sbx-task rm` refuses while it is not.
+- Isolated mode (`clone: true`) is for a project with **one** repo. A project with several repos uses shared mode on
+  the folder that holds them, after you name the risk above, or gets a report when the owner wants isolation.
+- In isolated mode the work lives in the VM until it is pushed: `sbx-task rm` refuses while it is not.
 
 ### 5. Write the files and show each one
 
 1. Write `.sbx-instance`, then `sbxenv.yaml` from [the template](../templates/sbxenv.yaml), with the kit lines of
-   step 2. Secrets go in as source commands with an absolute program path, never as values.
+   step 2. The only `secrets`, `bindings` and `lifecycle` lines are those of a kit row; a secret command names its
+   program by its absolute path and never holds a value.
 2. With sbx-broker: the namespace (topic [broker](broker.md)).
-3. Show each file in full to the owner. A project file with `secrets` or `lifecycle` means: every create runs
-   without `--yes`, and sbx asks the owner.
+3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle` means: every create
+   runs without `--yes`, in the owner's terminal, and sbx asks the owner.
 
 ### 6. The owner's commands, in order
 
-Print these for the owner, filled in, in this order. Leave out the lines of layers the project does not have.
+sbx asks before host commands and before `rm`; without a terminal it refuses, so these run in the owner's terminal.
+`!` in Claude has no terminal. Print the commands, filled in, as fenced blocks in this order, and say for each block
+where it runs. Leave out the lines of layers the project does not have.
 
 1. The gaps of "Check the Mac".
 2. The owner steps of each kit row in [kits](kits.md) (the Docker mirror, the disk size, a token in the secret
-   store).
-3. With sbx-broker: `sbx-broker refresh` in the repo root, after the owner has read the namespace file.
-4. With `sbx-kit-github`: the token for the first task, before its create:
-   `sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'`
-5. The first task, which proves the setup: `sbx-task new <project> <task> [branch]`
-6. With `sbx-kit-github`: the token for the template task, `sbx secret set github --sandbox <project>-tpl --command '<absolute path of a secret store command>'`
-7. The project template: `sbx-task template <project>`
-8. The session, in a terminal: `sbx-task run <task>`
+   store). A host script that prompts runs in the owner's terminal.
+3. With sbx-broker, after the owner has read the namespace file, in the owner's terminal (a failed fetch can print
+   a line that holds a value):
+
+   ```bash
+   cd <repo> && sbx-broker refresh
+   ```
+
+4. The first task, which proves the setup, and the project template. In the owner's terminal when the project file
+   has `secrets`, `bindings` or `lifecycle`, or the project uses `sbx-kit-github`; else `!` in Claude works too. The
+   `sbx secret set` lines only with `sbx-kit-github`, each before the create of its sandbox:
+
+   ```bash
+   sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'
+   sbx-task new <project> <task> [branch]
+   sbx secret set github --sandbox <project>-tpl --command '<absolute path of a secret store command>'
+   sbx-task template <project>
+   ```
+
+5. The session, in the owner's terminal:
+
+   ```bash
+   sbx-task run <task>
+   ```
+
+Never add `--yes` or `--force` to get around a prompt.
 
 When a step fails, go to `topics/debug.md`.

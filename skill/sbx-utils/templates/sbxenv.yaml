@@ -14,12 +14,13 @@ kits:
   # The skill adds one entry per layer, pinned, from topics/kits.md:
   # - git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<sha>
 # The skill fills the repo path: a plain path, relative to this file or absolute, outside the project folder.
-# Isolated mode (the default): the VM works on a clone.
+# Isolated mode (the default) is for a project with ONE repo: the VM works on a clone.
 workspace:
-  path: ../<repo>
+  path: <path of the repo>
   clone: true
-# Shared mode, only when the owner picks it after the skill names its risk (topics/setup.md):
-# workspace: ../<repo>
+# Shared mode: the VM and the Mac use one folder. For several repos, on the folder that holds them. Only after the
+# skill names its risk (topics/setup.md); when the owner wants isolation for several repos, a report instead.
+# workspace: <path of the repo>
 env:
   TASK: ${{ env.args.task }}
   TASK_BRANCH: ${{ env.args.branch }}
@@ -27,8 +28,9 @@ env:
 ports:
   - sandbox: <port>              # the skill fills the dev server's port in the sandbox
     host: ${{ env.args.port0 }}
-# The skill adds secrets, bindings and lifecycle lines only from a kit row of topics/kits.md. With any of them, every
-# create runs without --yes, and sbx asks the owner.
+# The skill adds secrets, bindings and lifecycle lines only from a kit row of topics/kits.md, never a block of its
+# own: every other secret goes through sbx-broker (topics/broker.md), else a report. With any of these lines, every
+# create runs in the owner's terminal, without --yes, and sbx asks the owner.
 sandboxOptions:
   # The base image: build.sh in sbx-stack-base builds it and loads it into sbx as a template.
   template: sbx-stack-base:0
