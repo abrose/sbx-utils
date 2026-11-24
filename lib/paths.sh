@@ -1,5 +1,11 @@
 # shellcheck shell=bash
-# Path helpers, sourced by bin/sbx-task. They read no global and set none.
+# Path helpers, sourced by bin/sbx-task and bin/sbx-report-check. They set no global; stack_state reads the
+# environment.
+
+# stack_state: prints the state folder of sbx-task (task records, port blocks, template overlays).
+stack_state() {
+  echo "${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}"
+}
 
 # norm_path <absolute path>: prints the physical path (pwd -P) of the part that exists, component by component, so a
 # link is followed before the ".." after it. The rest, which does not exist, is appended as written (no "." and

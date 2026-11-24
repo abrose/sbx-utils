@@ -25,6 +25,7 @@ setup() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   export HOME=$tmp/home
+  unset SBX_STACK_STATE SBX_BROKER_CONFIG_DIR
   mkdir -p "$HOME/.config/sbx-broker/namespaces" "$tmp/work/acme-shop" "$tmp/work/acme-repo"
   cat >"$tmp/work/acme-shop/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
@@ -201,8 +202,9 @@ test_github_remote_public_names_pass() {
     git@gitlab.com:zorbco/flux-api.git git@bitbucket.org:zorbco/flux-api.git; do
     git -C "$tmp/work/flux-api" remote set-url origin "$url"
     run_check "$(cat "$root/skill/sbx-utils/templates/report.md")
-The kit sbx-kit-github fails; pin git+https://github.com/abrose/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c.
-Hosts: github.com, gitlab.com, bitbucket.org. The <task-a> of <project> on <branch-a> in <repo-a> fails on <host-a>:<port-a>."
+The kit sbx-kit-github fails; pin $s4_pin.
+Hosts: github.com, gitlab.com, bitbucket.org.
+The <task-a> of <project> on <branch-a> in <repo-a> fails on <host-a>:<port-a>."
     assert_eq 0 "$rc" || return 1
     assert_eq "" "$out" || return 1
   done
@@ -431,7 +433,8 @@ docker.io/docker/sbx-kit-claude:latest'
 
 test_public_word_passes_as_weak_word() {
   s7_remote
-  printf '# No Java 21 / Maven kit in the catalog: see the missing-kit report in this folder.\nagent: sbx-kit-claude\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf '%s\n' '# No Java 21 / Maven kit in the catalog: see the missing-kit report in this folder.' \
+    'agent: sbx-kit-claude' 'workspace: ../acme-repo' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'Java 21 with Maven'
   assert_eq "" "$out"
   assert_eq 0 "$rc"
@@ -465,6 +468,164 @@ test_list_comment_and_case() {
   run_check 'The ledger fails.'
   assert_eq 1 "$rc"
   run_check 'JAVA is on it.'
+  assert_eq 0 "$rc"
+}
+
+# multi_repo: the workspace is the folder repos, which is no repo itself and holds the repos quill-billing (with a
+# remote, a namespace and a secret) and quillportal, and group/deep-ledger two folders down.
+multi_repo() {
+  local r=$tmp/work/repos
+  printf 'agent: sbx-kit-claude\nworkspace: ../repos\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  mkdir -p "$r"
+  git -C "$r" init -q quill-billing
+  git -C "$r" init -q quillportal
+  git -C "$r" init -q group/deep-ledger
+  git -C "$r/quill-billing" remote add origin git@git.vorncorp.example:grpx/quill-billing.git
+  git -C "$r/group/deep-ledger" remote add origin https://code.blarvex.example/teamq/deep-ledger.git
+  printf 'zns\n' >"$r/quill-billing/.sbx-broker"
+  printf 'secrets:\n  ledgerzap:\n    command: ["gopass", "show", "-o", "x/y"]\n' \
+    >"$HOME/.config/sbx-broker/namespaces/zns.yaml"
+}
+
+# flagged <word> <report>: the check flags the word in the report.
+flagged() {
+  run_check "$2"
+  assert_eq 1 "$rc" || return 1
+  printf '%s\n' "$out" | grep -qxF "$1" || fail "no $1 in [$out] for [$2]"
+}
+
+test_multi_repo_names_flagged() {
+  multi_repo
+  flagged quill-billing 'The quill-billing build fails.'
+  flagged quillportal 'The quillportal build fails.'
+  flagged repos 'It lives in repos.'
+}
+
+test_multi_repo_remote_flagged() {
+  multi_repo
+  flagged git.vorncorp.example 'It reaches git.vorncorp.example.'
+  flagged vorncorp 'The vorncorp servers are down.'
+  flagged grpx 'The group grpx owns it.'
+}
+
+test_multi_repo_namespace_and_secret_flagged() {
+  multi_repo
+  flagged zns 'The namespace zns is set.'
+  flagged ledgerzap 'The ledgerzap secret is stale.'
+}
+
+test_multi_repo_depth_two() {
+  multi_repo
+  flagged deep-ledger 'The deep-ledger build fails.'
+  flagged blarvex 'The blarvex servers are down.'
+  flagged teamq 'The group teamq owns it.'
+  # a folder between the workspace and a repo is a weak word: a generic name such as group passes
+  run_check 'The group fails.'
+  assert_eq 0 "$rc"
+}
+
+test_multi_repo_clean_report() {
+  multi_repo
+  run_check 'The <repo-a> build fails on <host-a>.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_broker_config_dir() {
+  mkdir -p "$tmp/nsdir"
+  mv "$HOME/.config/sbx-broker/namespaces/acmens.yaml" "$tmp/nsdir/"
+  export SBX_BROKER_CONFIG_DIR=$tmp/nsdir
+  run_check 'The ledger_token is stale.'
+  assert_eq 1 "$rc"
+}
+
+test_missing_namespace_file() {
+  rm "$HOME/.config/sbx-broker/namespaces/acmens.yaml"
+  run_check 'clean text'
+  assert_eq 2 "$rc"
+  assert_eq "" "$out"
+  grep -qF 'acmens.yaml' "$tmp/err" || fail "stderr: $(cat "$tmp/err")"
+}
+
+test_instance_name_weak() {
+  printf 'zorbinst\n' >"$tmp/work/acme-shop/.sbx-instance"
+  flagged zorbinst 'The zorbinst instance is down.'
+}
+
+test_generic_instance_name_passes() {
+  printf 'check\n' >"$tmp/work/acme-shop/.sbx-instance"
+  run_check 'The check of the instance fails.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+# task_record <task> <project> <branch>: a task record as sbx-task writes it.
+task_record() {
+  mkdir -p "$SBX_STACK_STATE/tasks"
+  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=30000\nOVERLAY=%q\nINSTANCE=check\n' "$2" "$3" "" \
+    >"$SBX_STACK_STATE/tasks/$1.env"
+}
+
+test_task_and_branch_names_weak() {
+  export SBX_STACK_STATE=$tmp/state
+  task_record zorbtask-17 acme-shop feature/qx-417-blimpo
+  flagged zorbtask-17 'The zorbtask-17 sandbox fails.'
+  flagged blimpo 'On blimpo it fails.'
+}
+
+test_generic_branch_passes() {
+  export SBX_STACK_STATE=$tmp/state
+  task_record acme-shop-ab-1 acme-shop feature/ab-1
+  run_check 'The feature branch fails.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_task_of_other_project_not_read() {
+  export SBX_STACK_STATE=$tmp/state
+  task_record zorbtask-17 other-proj blimpo
+  run_check 'The zorbtask-17 sandbox on blimpo fails.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_default_state_folder() {
+  unset SBX_STACK_STATE
+  SBX_STACK_STATE=$HOME/.local/state/sbx-stack task_record zorbtask-17 acme-shop main
+  flagged zorbtask-17 'The zorbtask-17 sandbox fails.'
+}
+
+test_setup_files_weak() {
+  mkdir -p "$tmp/work/acme-shop/setup/db"
+  printf 'psql -h db.zorbinternal.example\n' >"$tmp/work/acme-shop/setup/db/init.sh"
+  flagged db.zorbinternal.example 'It reaches db.zorbinternal.example.'
+}
+
+test_top_level_notes_weak() {
+  printf 'The owner calls it the glimmerquay app.\n' >"$tmp/work/acme-shop/notes.md"
+  flagged glimmerquay 'The glimmerquay app fails.'
+}
+
+test_reports_not_read() {
+  printf 'The blorptastic build fails.\n' >"$tmp/work/acme-shop/report-2026-11-24-build.md"
+  run_check 'The blorptastic build fails.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_generic_words_from_tracked_files_only() {
+  mkdir -p "$tmp/copy"
+  cp -R "$root/bin" "$root/lib" "$root/skill" "$root/examples" "$root/README.md" "$tmp/copy/"
+  git -C "$tmp/copy" init -q
+  git -C "$tmp/copy" add -A
+  # a project file saved in the skill by mistake must not make its words generic
+  printf 'args:\n  zorbflux: {}\n' >"$tmp/copy/skill/sbxenv.yaml.new"
+  check=$tmp/copy/bin/sbx-report-check
+  run_check 'The zorbflux arg is missing.'
+  assert_eq 1 "$rc"
+  assert_eq zorbflux "$out"
+  # the tracked skill files still make the kit name of the project file generic
+  run_check 'The sbx-kit-claude agent fails.'
   assert_eq 0 "$rc"
 }
 

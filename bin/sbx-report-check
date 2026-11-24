@@ -17,11 +17,12 @@ die() {
 
 # whole: reads text on stdin; prints its whole tokens (lower case, 3 or more characters), unsorted, one per line.
 whole() {
-  tr '[:upper:]' '[:lower:]' | grep -oE '[a-z0-9][a-z0-9_.-]*[a-z0-9]' | awk 'length($0) >= 3' || true
+  tr '[:upper:]' '[:lower:]' | grep -aoE '[a-z0-9][a-z0-9_.-]*[a-z0-9]' | awk 'length($0) >= 3' || true
 }
 
 # tokens: reads text on stdin; prints its whole tokens and their parts (lower case, 4 or more characters), unsorted,
-# one per line. A part is a piece split at each separator alone (so acme-orders.git gives acme-orders) or at all of them.
+# one per line. A part is a piece split at each separator alone (so acme-orders.git gives acme-orders) or at all of
+# them.
 tokens() {
   local all
   all=$(whole)
@@ -87,11 +88,44 @@ add_strong() {
 }
 add_weak() { printf '%s\n' "$1" | tokens >>"$work/weak"; }
 
-# add_repo <folder>: the words of one workspace repo. A folder that does not exist adds only its own name.
+# add_weak_file <file>: the tokens and parts of the file are weak words; an unreadable file stops the check.
+add_weak_file() {
+  [ -r "$1" ] || die "cannot read $1"
+  tokens <"$1" >>"$work/weak" || die "cannot read $1"
+}
+
+# add_repo <folder> [<path below the workspace>]: the words of one repo: its folder name, the folders between the
+# workspace and it (weak words), its remotes and its namespace. A folder that does not exist adds only its own name.
 add_repo() {
-  local repo=$1 ns nsfile keys urls
+  local repo=$1
   add_strong "${repo##*/}"
+  case ${2:-} in */*) add_weak "${2%/*}" ;; esac
   [ -d "$repo" ] || return 0
+  add_remotes "$repo"
+  add_namespace "$repo"
+}
+
+# add_workspace <folder>: the words of the workspace. A folder that is no git work tree holds the repos of a
+# shared-mode project: it adds its own name and namespace, and the words of each repo 1 or 2 folders below it (as
+# lib/unpushed.sh finds them).
+add_workspace() {
+  local ws=$1 g rel
+  if [ ! -d "$ws" ] || [ -e "$ws/.git" ] || git -C "$ws" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    add_repo "$ws"
+    return 0
+  fi
+  add_strong "${ws##*/}"
+  add_namespace "$ws"
+  while IFS= read -r g; do
+    rel=${g#"$ws"/}
+    rel=${rel%/.git}
+    add_repo "$ws/$rel" "$rel"
+  done < <(find "$ws" -maxdepth 3 -name .git -prune 2>/dev/null | sort)
+}
+
+# add_remotes <repo>: the words of the git remotes of the repo.
+add_remotes() {
+  local repo=$1 urls
   # Only URL values count (not "origin", "fetch", "https"): drop the scheme, the user "git@" and a public forge host
   # (github.com, gitlab.com, bitbucket.org, with www. or ssh. and a port), whose name every report may hold; other
   # hosts, ports, other users and the path (the owner or group and the repo) stay. The union of the raw values (url,
@@ -104,17 +138,38 @@ add_repo() {
   } | tr '[:upper:]' '[:lower:]' | sed -E 's#^[a-z][a-z0-9+.-]*://##; s#^git@##; s#\.git/?$##' |
     sed -E 's#(^|@)((www|ssh)\.)?(github\.com|gitlab\.com|bitbucket\.org)(:[0-9]+)?([:/]|$)#\1\6#' | sort -u)
   add_strong "$urls"
-  [ -f "$repo/.sbx-broker" ] || return 0
-  ns=$(head -n 1 "$repo/.sbx-broker" | tr -d '[:space:]')
+}
+
+# add_namespace <folder>: the sbx-broker namespace that the folder's .sbx-broker names, and the secret names of its
+# namespace file (in SBX_BROKER_CONFIG_DIR, as sbx-broker reads it). A marker whose file is missing stops the check.
+add_namespace() {
+  local ns nsfile keys
+  [ -f "$1/.sbx-broker" ] || return 0
+  ns=$(head -n 1 "$1/.sbx-broker" | tr -d '[:space:]')
   [ -n "$ns" ] || return 0
   add_strong "$ns"
   # a name outside the namespace rule is no file name; its words were added above
   printf '%s\n' "$ns" | grep -qE '^[a-z0-9]{1,16}$' || return 0
-  nsfile=$HOME/.config/sbx-broker/namespaces/$ns.yaml
-  [ -f "$nsfile" ] || return 0
-  keys=$(yq -r '(.secrets // {}) | keys | .[]' "$nsfile" 2>/dev/null) || die "cannot read the namespace file of $repo"
+  nsfile=${SBX_BROKER_CONFIG_DIR:-$HOME/.config/sbx-broker/namespaces}/$ns.yaml
+  [ -f "$nsfile" ] || die "$1/.sbx-broker names the namespace $ns, but its file $nsfile is missing"
+  keys=$(yq -r '(.secrets // {}) | keys | .[]' "$nsfile" 2>/dev/null) || die "cannot read the namespace file of $1"
   add_strong "$keys"
-  add_weak "$(cat "$nsfile")"
+  add_weak_file "$nsfile"
+}
+
+# add_tasks <project name>...: the task and branch names of the project's task records in the state folder of
+# sbx-task are weak words. A record is read as text, never run.
+add_tasks() {
+  local f p t b
+  for f in "$(stack_state)"/tasks/*.env; do
+    [ -e "$f" ] || continue
+    p=$(sed -n 's/^PROJECT=//p' "$f") || die "cannot read $f"
+    [ -n "$p" ] || continue
+    case " $* " in *" $p "*) ;; *) continue ;; esac
+    t=${f##*/}
+    b=$(sed -n 's/^BRANCH=//p' "$f") || die "cannot read $f"
+    add_weak "${t%.env} $b"
+  done
 }
 
 [ "$#" -eq 2 ] || die "usage: sbx-report-check <report> <project folder>"
@@ -136,7 +191,16 @@ trap 'rm -rf "$work"' EXIT
 add_strong "${dir##*/}"
 project=${project%/}
 add_strong "${project##*/}"
-add_weak "$(cat "$file")"
+add_tasks "${dir##*/}" "${project##*/}"
+# The files of the project folder at the top level (the project file, .sbx-instance with the instance name, notes)
+# and below setup/, without the reports, are weak words.
+while IFS= read -r -d '' f; do
+  case ${f##*/} in report-*.md) continue ;; esac
+  add_weak_file "$f"
+done < <(
+  find "$dir" -maxdepth 1 -type f -print0
+  [ ! -d "$dir/setup" ] || find "$dir/setup" -type f -print0
+)
 
 rc=0
 ws=$(workspace_of "$file") || rc=$?
@@ -148,18 +212,17 @@ if [ -n "$ws" ]; then
   esac
   # any nonzero status (broken link, a .. after a missing folder) fails closed
   abs=$(norm_path "$abs") || die "cannot read the workspace of $file"
-  add_repo "$abs"
+  add_workspace "$abs"
 fi
 
 # Generic words remove weak words only.
 if [ -f /usr/share/dict/words ]; then
   tr '[:upper:]' '[:lower:]' </usr/share/dict/words >>"$work/generic"
 fi
-for g in "$root/skill" "$root/examples"; do
-  [ -d "$g" ] || continue
-  find "$g" -type f -print0 | xargs -0 cat | tokens >>"$work/generic"
-done
-[ ! -f "$root/README.md" ] || tokens <"$root/README.md" >>"$work/generic"
+# Only the files that git tracks in this clone: a report or a project file saved there by mistake adds no generic
+# word. Outside a git clone there are none, and more words are checked.
+{ git -C "$root" ls-files -z -- skill examples README.md 2>/dev/null | (cd "$root" && xargs -0 cat) | tokens; } \
+  >>"$work/generic" || true
 
 sort -u "$work/strong" >"$work/strong.s"
 sort -u "$work/weak" >"$work/weak.s"
@@ -179,7 +242,8 @@ kinds='project|repo|host|port|secret|ns|task|branch|org|user|path|url|db|alias|r
 # Public catalog pins lose only their fixed parts (owner, host, .git#ref=<sha>); the kit name and the tag stay in the
 # text and are checked like any word.
 sed -E "s/<($kinds)(-[a-z])?>/ /g" "$report" |
-  sed -E 's#git\+https://github\.com/abrose/sbx-kit-([a-z0-9-]+)\.git\#ref=[0-9a-f]{40}# \1 #g; s#docker\.io/docker/sbx-kit-([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' >"$work/report.txt"
+  sed -E -e 's#git\+https://github\.com/abrose/sbx-kit-([a-z0-9-]+)\.git\#ref=[0-9a-f]{40}# \1 #g' \
+    -e 's#docker\.io/docker/sbx-kit-([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' >"$work/report.txt"
 tokens <"$work/report.txt" | sort -u >"$work/report"
 # whole tokens and their parts of 3 or more characters, for the match against whole strong words (crm in CRM-tool)
 whole <"$work/report.txt" | sort -u >"$work/report.whole3"

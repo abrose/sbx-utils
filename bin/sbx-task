@@ -2,7 +2,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-state=${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}
+# shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
+. "$here/../lib/paths.sh"
+state=$(stack_state)
 projects=${SBX_PROJECTS:-$HOME/.sbx-projects}
 # sbx runs in the project folder, so the paths of the project files must not depend on the working folder.
 case $projects in
@@ -15,8 +17,6 @@ case $projects in
     fi
     ;;
 esac
-# shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
-. "$here/../lib/paths.sh"
 tasks=$state/tasks
 ports=$state/ports
 name_re='^[a-z0-9][a-z0-9-]{0,40}$'
