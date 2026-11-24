@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# sbx-report-check <report> <project folder>
+# Prints each project word that a problem report still holds (lower case, sorted, one per line), never a line of the
+# report. Exit 0 and no output when clean, 1 when words were found, 2 for a usage or input problem.
+set -euo pipefail
+
+export LC_ALL=C
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+root=$(cd "$here/.." && pwd)
+# shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
+. "$here/../lib/paths.sh"
+
+die() {
+  echo "sbx-report-check: $*" >&2
+  exit 2
+}
+
+# tokens: reads text on stdin; prints its tokens (lower case, 4 or more characters, with the parts split at . _ -),
+# unsorted, one per line.
+tokens() {
+  local all
+  all=$(tr '[:upper:]' '[:lower:]' | grep -oE '[a-z0-9][a-z0-9_.-]*[a-z0-9]' || true)
+  # parts: split at each separator alone (so acme-orders.git gives acme-orders) and at all of them
+  {
+    printf '%s\n' "$all"
+    printf '%s\n' "$all" | tr '.' '\n'
+    printf '%s\n' "$all" | tr '_' '\n'
+    printf '%s\n' "$all" | tr '-' '\n'
+    printf '%s\n' "$all" | tr '._-' '\n'
+  } | awk 'length($0) >= 4'
+}
+
+# drop_parts: reads sorted words; drops each word that is a part of another word of the list, so the output names
+# acme-shop and not also acme and shop.
+drop_parts() {
+  awk '
+    { w[NR] = $0; p[NR] = " " $0 " "; gsub(/[._-]/, " ", p[NR]); q[NR] = " " $0 " "; gsub(/[._-]/, " ", q[NR]) }
+    END {
+      for (i = 1; i <= NR; i++) {
+        keep = 1
+        for (j = 1; j <= NR; j++)
+          if (i != j && length(p[j]) > length(q[i]) && index(p[j], q[i])) { keep = 0; break }
+        if (keep) print w[i]
+      }
+    }'
+}
+
+# add_strong <text> / add_weak <text>: add the tokens of the text to a word list.
+add_strong() { printf '%s\n' "$1" | tokens >>"$work/strong"; }
+add_weak() { printf '%s\n' "$1" | tokens >>"$work/weak"; }
+
+# add_repo <folder>: the words of one workspace repo. A folder that does not exist adds only its own name.
+add_repo() {
+  local repo=$1 ns nsfile keys
+  add_strong "${repo##*/}"
+  [ -d "$repo" ] || return 0
+  add_strong "$(git -C "$repo" remote -v 2>/dev/null || true)"
+  # a repo git refuses to read (ownership) still has its remotes in the config file
+  if [ -f "$repo/.git/config" ]; then
+    add_strong "$(grep -E '^[[:space:]]*url[[:space:]]*=' "$repo/.git/config" || true)"
+  fi
+  [ -f "$repo/.sbx-broker" ] || return 0
+  ns=$(head -n 1 "$repo/.sbx-broker" | tr -d '[:space:]')
+  [ -n "$ns" ] || return 0
+  add_strong "$ns"
+  # a name outside the namespace rule is no file name; its words were added above
+  printf '%s\n' "$ns" | grep -qE '^[a-z0-9]{1,16}$' || return 0
+  nsfile=$HOME/.config/sbx-broker/namespaces/$ns.yaml
+  [ -f "$nsfile" ] || return 0
+  keys=$(yq -r '.secrets | keys | .[]' "$nsfile" 2>/dev/null) || die "cannot read the namespace file of $repo"
+  add_strong "$keys"
+  add_weak "$(cat "$nsfile")"
+}
+
+[ "$#" -eq 2 ] || die "usage: sbx-report-check <report> <project folder>"
+report=$1
+project=$2
+[ -f "$report" ] && [ -r "$report" ] || die "cannot read the report $report"
+[ -d "$project" ] || die "$project is not a folder"
+file=$project/sbxenv.yaml
+[ -f "$file" ] && [ -r "$file" ] || die "no sbxenv.yaml in $project"
+dir=$(cd -P "$project" && pwd -P)
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+: >"$work/strong"
+: >"$work/weak"
+: >"$work/generic"
+
+add_strong "${dir##*/}"
+project=${project%/}
+add_strong "${project##*/}"
+add_weak "$(cat "$file")"
+
+rc=0
+ws=$(workspace_of "$file") || rc=$?
+[ "$rc" -eq 0 ] || die "cannot read the workspace of $file"
+if [ -n "$ws" ]; then
+  case $ws in
+    /*) abs=$ws ;;
+    *) abs=$dir/$ws ;;
+  esac
+  abs=$(norm_path "$abs") || die "cannot read the workspace of $file"
+  add_repo "$abs"
+fi
+
+# Generic words remove weak words only.
+if [ -f /usr/share/dict/words ]; then
+  tr '[:upper:]' '[:lower:]' </usr/share/dict/words >>"$work/generic"
+fi
+for g in "$root/skill" "$root/examples"; do
+  [ -d "$g" ] || continue
+  find "$g" -type f -print0 | xargs -0 cat | tokens >>"$work/generic"
+done
+[ ! -f "$root/README.md" ] || tokens <"$root/README.md" >>"$work/generic"
+
+sort -u "$work/strong" >"$work/strong.s"
+sort -u "$work/weak" >"$work/weak.s"
+sort -u "$work/generic" >"$work/generic.s"
+{
+  cat "$work/strong.s"
+  comm -23 "$work/weak.s" "$work/generic.s"
+} | sort -u >"$work/checked"
+
+# The placeholders of the report rules are not project words, even when a project folder is named like one (acme-repo).
+sed -E 's/<(project|repo|host|port|secret|ns)>/ /g' "$report" | tokens | sort -u >"$work/report"
+found=$(comm -12 "$work/report" "$work/checked" | drop_parts)
+[ -z "$found" ] || {
+  printf '%s\n' "$found"
+  exit 1
+}

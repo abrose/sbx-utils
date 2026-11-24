@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+check=$root/bin/sbx-report-check
+orig_home=$HOME
+
+fail() {
+  printf '  %s\n' "$*" >&2
+  return 1
+}
+
+assert_eq() {
+  [ "$1" = "$2" ] || fail "expected [$1], got [$2]"
+}
+
+# run_check <report text>: writes the report, runs the check on the fixture; sets rc and out.
+run_check() {
+  printf '%s\n' "$1" >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/acme-shop" 2>"$tmp/err") || rc=$?
+}
+
+setup() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  export HOME=$tmp/home
+  mkdir -p "$HOME/.config/sbx-broker/namespaces" "$tmp/work/acme-shop" "$tmp/work/acme-repo"
+  cat >"$tmp/work/acme-shop/sbxenv.yaml" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+workspace: ../acme-repo
+environment: staging
+args:
+  zorbflux: {required: true}
+EOF
+  git -C "$tmp/work/acme-repo" init -q
+  git -C "$tmp/work/acme-repo" remote add origin git@git.acme-corp.example:team-x/acme-orders.git
+  printf 'acmens\n' >"$tmp/work/acme-repo/.sbx-broker"
+  cat >"$HOME/.config/sbx-broker/namespaces/acmens.yaml" <<'EOF'
+secrets:
+  ledger-key:
+    command: ["gopass", "show", "-o", "acme/ledger/key"]
+EOF
+}
+
+test_clean_report() {
+  run_check 'The <project> fails in <repo> with <secret> on <host>:<port>. See sbx-kit-node, postgres and sbx-broker.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_word_in_angle_brackets() {
+  run_check 'The <acme-shop> build and <repo> fail.'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+}
+
+test_project_name() {
+  run_check 'The acme-shop build fails.'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+}
+
+test_case_insensitive() {
+  run_check 'The ACME-Shop build fails.'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+}
+
+test_remote_parts() {
+  run_check 'It clones acme-orders.'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF acme-orders || fail "no acme-orders in [$out]"
+}
+
+test_remote_host() {
+  run_check 'It reaches git.acme-corp.example.'
+  assert_eq 1 "$rc"
+}
+
+test_remote_path_part() {
+  run_check 'The group team-x owns it.'
+  assert_eq 1 "$rc"
+}
+
+test_namespace_name() {
+  run_check 'The namespace acmens is set.'
+  assert_eq 1 "$rc"
+  assert_eq acmens "$out"
+}
+
+test_secret_name() {
+  run_check 'The ledger_key is stale.'
+  assert_eq 1 "$rc"
+}
+
+test_repo_folder_name() {
+  run_check 'The repo acme-repo is dirty.'
+  assert_eq 1 "$rc"
+}
+
+test_weak_word_found() {
+  run_check 'The zorbflux arg is missing.'
+  assert_eq 1 "$rc"
+  assert_eq zorbflux "$out"
+}
+
+test_weak_generic_word_ok() {
+  run_check 'The staging environment is down.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_generic_from_readme() {
+  # a weak word that the README of the tools holds is generic: sbx-task is not a dictionary word
+  printf 'agent: sbx-task\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'Run sbx-task again.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_dictionary_project_name() {
+  mv "$tmp/work/acme-shop" "$tmp/work/orders"
+  printf '%s\n' 'The orders table is empty.' >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/orders" 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq orders "$out"
+}
+
+test_output_has_no_report_line() {
+  run_check 'the token for acme-shop failed'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+}
+
+test_output_sorted() {
+  run_check 'acme-shop then acmens then acme-orders'
+  assert_eq 1 "$rc"
+  assert_eq "$(printf '%s\n' "$out" | LC_ALL=C sort -u)" "$out"
+}
+
+test_missing_repo_adds_folder_name_only() {
+  rm -rf "$tmp/work/acme-repo"
+  run_check 'It clones team-x from acmens.'
+  assert_eq 0 "$rc"
+  run_check 'It clones acme-repo.'
+  assert_eq 1 "$rc"
+}
+
+test_no_workspace() {
+  printf 'agent: sbx-kit-claude\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'The acme-shop build fails, acme-orders too.'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+}
+
+test_unreadable_workspace() {
+  printf 'agent: sbx-kit-claude\nws: &w ../acme-repo\nworkspace: *w\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'clean text'
+  assert_eq 2 "$rc"
+  assert_eq "" "$out"
+  grep -qF 'cannot read the workspace of' "$tmp/err" || fail "stderr: $(cat "$tmp/err")"
+}
+
+test_broken_link_workspace() {
+  ln -s "$tmp/nowhere" "$tmp/work/link"
+  printf 'agent: sbx-kit-claude\nworkspace: ../link\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'clean text'
+  assert_eq 2 "$rc"
+}
+
+test_map_workspace_path() {
+  printf 'agent: sbx-kit-claude\nworkspace:\n  path: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'It clones acme-orders.'
+  assert_eq 1 "$rc"
+}
+
+test_usage() {
+  rc=0
+  "$check" >/dev/null 2>&1 || rc=$?
+  assert_eq 2 "$rc"
+  mkdir "$tmp/empty"
+  printf 'x\n' >"$tmp/report.md"
+  rc=0
+  "$check" "$tmp/report.md" "$tmp/empty" >/dev/null 2>&1 || rc=$?
+  assert_eq 2 "$rc"
+}
+
+test_missing_report() {
+  rc=0
+  "$check" "$tmp/nope.md" "$tmp/work/acme-shop" >/dev/null 2>&1 || rc=$?
+  assert_eq 2 "$rc"
+}
+
+out_file=$(mktemp)
+passed=0
+total=0
+for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
+  total=$((total + 1))
+  set +e
+  (
+    set -e
+    setup
+    "$t"
+  ) >"$out_file" 2>&1
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then
+    passed=$((passed + 1))
+  else
+    echo "FAIL $t"
+    sed 's/^/  /' "$out_file"
+  fi
+done
+rm -f "$out_file"
+export HOME=$orig_home
+echo "$passed/$total passed"
+[ "$passed" -eq "$total" ]

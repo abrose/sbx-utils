@@ -8,6 +8,7 @@ and removes one sandbox per task of a project.
 | Path | What it is |
 |---|---|
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
+| `bin/sbx-report-check` | The report check: prints the project words a report still holds |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `lib/paths.sh` | Path helpers: `norm_path`, `workspace_of`, `overlaps` |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
@@ -48,11 +49,34 @@ After `sbx-task template <project>`, `new` adds the overlay `<state>/templates/<
 (`sandboxOptions.template` and `pullPolicy: never`), so new tasks start from the saved VM disk. The overlay comes after
 the project file and wins.
 
+## Check a report
+
+```bash
+sbx-report-check <report> <project folder>
+```
+
+An agent in a client project writes a problem report that the owner carries to another Claude profile, and that
+profile must not see project facts. The check is the last net: it prints each project word the report still holds,
+so the agent rewrites it with a placeholder (`<project>`, `<repo>`, `<host>`, `<port>`, `<secret>`, `<ns>`). It never
+prints a line of the report.
+
+- Strong words are always checked: the project folder name; for each workspace repo that exists, its folder name, the
+  host and path words of its git remotes, its `.sbx-broker` namespace and the secret names of that namespace file. A
+  workspace folder that does not exist adds only its own name.
+- Weak words are all words of `sbxenv.yaml` and of the namespace file. They are skipped when they are generic: a word
+  of `/usr/share/dict/words`, or of this README, `skill/` or `examples/`.
+- A word is lower case, 4 or more characters, and its parts split at `.`, `_` and `-` count too.
+
+Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
+a usage problem, an unreadable report, no `sbxenv.yaml` in the folder, or a workspace that cannot be read as a plain
+path (the report is not checked against an unknown repo).
+
 ## Tests
 
 ```bash
 bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
-shellcheck -x bin/sbx-task lib/*.sh tests/*.sh tests/stub/sbx
+bash tests/sbx-report-check.sh
+shellcheck -x bin/* lib/*.sh tests/*.sh tests/stub/sbx
 ```
 
 `tests/e2e.sh` creates real sandboxes. Run it only on purpose. It needs the base template that `examples/hello` names
