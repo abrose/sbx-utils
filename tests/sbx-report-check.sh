@@ -227,11 +227,25 @@ test_lettered_placeholders_stripped() {
   assert_eq "" "$out"
 }
 
-test_project_word_as_placeholder_flagged() {
+test_unknown_placeholder_checked() {
+  run_check 'The <acme-shop> build fails.'
+  assert_eq 1 "$rc"
+  assert_eq acme-shop "$out"
+  run_check 'The <acmeshop> build fails.'
+  assert_eq 1 "$rc"
   run_check 'The <acme> build and <shop-a> fail.'
   assert_eq 1 "$rc"
   assert_eq "acme
 shop" "$out"
+}
+
+test_known_placeholders_stripped() {
+  mv "$tmp/work/acme-shop" "$tmp/work/task-app"
+  printf '%s\n' 'The <org-a> <task-b> <host-c> fail.' >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/task-app" 2>&1) || rc=$?
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
 }
 
 test_namespace_without_secrets() {

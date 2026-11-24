@@ -13,7 +13,7 @@ nothing and change no setting.
 | `sbx-instance check` | only `PASS` lines | the repair that the `FAIL` line names, often `sbx-instance add <instance>` |
 | `sbx-instance run <instance> -- template ls` | it lists `sbx-stack-base:0` | `bash build.sh --load` in the clone of [sbx-stack-base](https://github.com/abrose/sbx-stack-base) (`bash build.sh` when the Mac has no built image yet) |
 | `sbx-instance run <instance> -- settings ls` | `kit.allowedSources` holds `git+https://github.com/abrose/` | `sbx-instance run <instance> -- settings set kit.allowedSources '<JSON list>'`, with the entries the list holds now plus `"git+https://github.com/abrose/"` |
-| `launchctl list \| grep io.github.abrose.sbx-broker` (only for a project with sbx-broker) | one line with a process id in its first column | `sbx-broker install`, from a shell whose `PATH` finds the secret store CLI |
+| `launchctl list`, its line of `io.github.abrose.sbx-broker` (only for a project with sbx-broker) | the line is there, with a process id in its first column | `sbx-broker install`, from a shell whose `PATH` finds the secret store CLI |
 | `test -x <sbx-kit-docker clone>/host/sbx-docker-mirror` (only for a project with `sbx-kit-docker`) | it exits 0 | `git clone https://github.com/abrose/sbx-kit-docker.git` into a folder that no sandbox can write |
 
 The Claude login belongs to the instance. When Claude in a sandbox says `Not logged in`, the owner runs `/login` in

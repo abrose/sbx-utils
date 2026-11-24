@@ -95,9 +95,10 @@ prints a line of the report.
   `git remote -v`. Host, port, user (not `git`) and path count, not the scheme or `origin`. A public forge host
   (`github.com`, `gitlab.com`, `bitbucket.org`, also with `www.` or `ssh.`) does not count; the owner or group and the
   repo name in its path do.
-- A placeholder `<kind>` or `<kind-a>` is no project word: the kinds of the report rules (`project`, `repo`, `host`,
-  `port`, `secret`, `ns`, `task`, `branch`, `org`, `service`, `kind`) always, another kind only when it is no project
-  word (`<acme>` still counts in a project `acme-shop`).
+- A placeholder `<kind>` or `<kind-a>` is no project word when its kind is on a fixed list: `project`, `repo`,
+  `host`, `port`, `secret`, `ns`, `task`, `branch`, `org`, `user`, `path`, `url`, `db`, `alias`, `route`, `sha`,
+  `version`, `layer`, `instance`, `kit`, `n`. Any other `<...>` counts like other words: `<acme-shop>` and
+  `<acmeshop>` are found in a project `acme-shop`.
 
 Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
 a usage problem, an unreadable report, no `sbxenv.yaml` in the folder, or a workspace that cannot be read as a plain

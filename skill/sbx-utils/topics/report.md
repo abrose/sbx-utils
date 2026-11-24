@@ -17,6 +17,7 @@ A cause in the project file or in the owner's setup gets a fix, not a report.
 Copy [the template](../templates/report.md) to `<projects root>/<project>/report-<yyyy-mm-dd>-<short-topic>.md`.
 Only the project folder: never a repo, a workspace, another folder that a sandbox can write, or the folder that
 holds the sbx repo clones. The short topic names the problem, not the project: `report-2026-11-24-node-hook-fails.md`.
+The title of the report holds the same words, so the check reads them too.
 
 Fill each field:
 
@@ -31,15 +32,33 @@ Fill each field:
 
 Every project fact becomes a placeholder: `<project>`, `<repo-a>`, `<host-a>`, `<port-a>`, `<secret-a>`, `<ns>`.
 The same fact keeps the same placeholder in the whole report; another fact of the same kind gets the next letter
-(`<repo-b>`). Task and branch names are facts too (they often hold a ticket id): `<task-a>`, `<branch-a>`. Any other
-kind gets a placeholder of the same form, for example `<org-a>`.
+(`<repo-b>`). Task and branch names are facts too (they often hold a ticket id): `<task-a>`, `<branch-a>`.
+
+A placeholder is `<kind>` or `<kind>-<letter>` in angle brackets, and its kind comes from this list only:
+`project`, `repo`, `host`, `port`, `secret`, `ns`, `task`, `branch`, `org`, `user`, `path`, `url`, `db`, `alias`,
+`route`, `sha`, `version`, `layer`, `instance`, `kit`, `n`. `sbx-report-check` checks any other `<...>` as plain
+words, so a project word in angle brackets is still found.
 
 - Project facts: the project, the client, repo, host, service, database and secret names, the namespace, ports, the
-  GitHub owner of the repos, user names, paths. A path becomes `<projects root>/<project>/...`, `<repo-a>/...`, or
-  `~/...`.
+  GitHub owner of the repos (`<org-a>`), user names (`<user-a>`), paths. A path becomes
+  `<path-a>/<project>/...`, `<repo-a>/...`, or `~/...`.
 - Public names stay: the sbx-stack tools and kits, their pins, public hosts, the messages of sbx and the tools.
 - Keep the shape of the error text and swap only the facts.
 - Never a secret value, never an environment dump, never the output of `sbx-broker status`.
+
+**Then read "Error text" and "What was tried" line by line, before the check.** The check knows only the project
+folder name, the project file, the namespace file and the repos of the workspace. It does not see what the debug
+checks put into a report most often:
+
+- hosts and URLs that show up only in command output and logs: `sbx policy log`, the create and hook output,
+  upstreams in `sbx-broker log`. A project host is never in the project file, so a blocked-host report is exactly
+  what the check cannot see;
+- task and branch names, also in the columns of `sbx-task ls` (a ticket id);
+- paths with the Mac's user name (`/Users/<user-a>/...`: write `~/...`);
+- anything from the repo's code: package, module, class, service and table names, URLs in its config;
+- a client, a person or a product named in the chat.
+
+Replace each of them. A clean check does not mean a clean report: it is the last net, not the review.
 
 ## 3. Run the check
 
@@ -57,11 +76,8 @@ sbx-report-check <projects root>/<project>/report-<yyyy-mm-dd>-<short-topic>.md 
 | other | `command not found` or another error | Not clean. "Check the Mac" in [setup](setup.md) |
 
 Run the check until it prints nothing and exits 0. Each change to the report, also one the owner asks for, runs it
-again. Never show a report as done, and never hand it over, without a clean check.
-
-The check knows the project folder, the project file, the namespace file and the repos of the workspace. A fact from
-elsewhere passes it: a client or person named in the chat, a ticket id, the Mac's user name. Read the report once
-more for those.
+again, after the line-by-line read of step 2 for the changed lines. Never show a report as done, and never hand it
+over, without a clean check.
 
 ## 4. Save and show
 

@@ -27,9 +27,11 @@ sandbox. It holds no project facts: they stay in the project folder.
 7. Keep project files outside every sandbox mount and outside the folder that holds the sbx repo clones.
 
 **What you run yourself:** read-only checks (`command -v`, `type -a sbx`, `sbx-instance list|which|check`,
-`sbx version`, `sbx ls`, `sbx template ls`, `sbx-task ls`, `sbx policy log`, `sbx-broker log`, `sbx-report-check`,
-`git`, `yq`), file edits of project files, and `sbx-broker init <ns>`. **What you print for the owner:** every command that creates, changes or removes a
-sandbox, an instance, a setting, a secret or a Mac service, every host script, every approval, and every
+`sbx-instance run <instance> -- settings ls`, `sbx version`, `sbx ls`, `sbx template ls`, `sbx-task ls`,
+`sbx policy log`, `sbx-broker log`, `launchctl list`, `ls` of the state folder, `sbx-report-check`, `git`, `yq`, and
+the version commands of [the report template](templates/report.md)), file edits of project files, and
+`sbx-broker init <ns>`. **What you print for the owner:** every command that creates, changes or removes a sandbox,
+an instance, a setting, a secret or a Mac service, every host script, every approval, and every
 `sbx-task new|rm|template`.
 
 When the owner asks to skip a rule ("just add the rule", "run it with --force", "show me the secret", "just install

@@ -167,22 +167,11 @@ sort -u "$work/sparts" >"$work/sparts.s"
 sort -u "$work/generic" >"$work/generic.s"
 comm -23 "$work/weak.s" "$work/generic.s" >"$work/checked"
 
-# Placeholders, <kind> or <kind-a>, are not project words. The kinds of the report rules go even when a project folder
-# is named like one (acme-repo, task-app). Another kind goes only when it is no project word, so a project name
-# written as <acme> still counts.
-known=' project repo host port secret ns task branch org service kind '
-: >"$work/strip.sed"
-for p in $(grep -oE '<[a-z]+(-[a-z])?>' "$report" | sort -u || true); do
-  k=${p#<}
-  k=${k%>}
-  k=${k%-[a-z]}
-  case $known in
-    *" $k "*) ;;
-    *) ! grep -qxF -- "$k" "$work/strong.s" "$work/sparts.s" "$work/checked" || continue ;;
-  esac
-  printf 's/%s/ /g\n' "$p" >>"$work/strip.sed"
-done
-sed -E -f "$work/strip.sed" "$report" >"$work/report.txt"
+# The placeholders of the report rules, <kind> or <kind-a> with a kind of this fixed list, are not project words, even
+# when a project folder is named like one (acme-repo, task-app). Any other <...> stays and counts like other words, so
+# a project name in angle brackets (<acme-shop>, <acmeshop>) is still found.
+kinds='project|repo|host|port|secret|ns|task|branch|org|user|path|url|db|alias|route|sha|version|layer|instance|kit|n'
+sed -E "s/<($kinds)(-[a-z])?>/ /g" "$report" >"$work/report.txt"
 tokens <"$work/report.txt" | sort -u >"$work/report"
 # whole tokens and their parts of 3 or more characters, for the match against whole strong words (crm in CRM-tool)
 whole <"$work/report.txt" | sort -u >"$work/report.whole3"
