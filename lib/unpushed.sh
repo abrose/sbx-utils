@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Prints one "<repo>: <reason>" line per piece of unpushed work in the git repos at depth 0-2 below the current
 # folder, and exits 1 if there is any. POSIX sh: sbx-task runs it in the sandbox with sbx exec.
 set -u

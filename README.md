@@ -45,7 +45,8 @@ bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
 shellcheck -x bin/sbx-task lib/unpushed.sh tests/*.sh tests/stub/sbx
 ```
 
-`tests/e2e.sh` creates real sandboxes. Run it only on purpose.
+`tests/e2e.sh` creates real sandboxes. Run it only on purpose. It needs the base template that `examples/hello` names
+(`build.sh` in `sbx-stack-base` loads it).
 
 ## License
 
