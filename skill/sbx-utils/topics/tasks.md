@@ -11,13 +11,13 @@ sbx-task rm [--force] [--yes] <task>
 sbx-task template [--yes] <project>
 ```
 
-You run `sbx-task ls` only. You print `new`, `rm`, `template` and `run` for the owner.
+You run `sbx-task ls` only. You print `new`, `run`, `rm` and `template` for the owner's terminal, every time.
 
-sbx asks before host commands and before `rm`; without a terminal it refuses, so these run in the owner's terminal.
-`!` in Claude has no terminal. So print as a fenced block for the owner's terminal: `new` and `template` for a project
-file with `secrets`, `lifecycle` or `bindings` (or with `sbx-kit-github`, whose token lines go first), every `rm`,
-and every `run`. `!` in Claude only for a command that never prompts. Never suggest `--yes` or `--force` to get
-around a prompt.
+sbx asks for confirmation before host commands, before the first create with a workspace and before `rm`, and
+without a terminal it refuses. `template` always ends with an `rm`. `!` in Claude has no terminal. So print each of
+these commands as a fenced block for the owner's terminal, with the reason in one line: "Run this in your terminal:
+sbx asks you to confirm, and `!` in Claude has no terminal." Never suggest `--yes` or `--force` to get around a
+prompt.
 
 ## Parallel tasks
 
@@ -34,9 +34,8 @@ A request such as "three tasks for these tickets" becomes one task per item.
    - In the project folder, `sbx-instance which`: it names the project's instance. `sbx ls`: no sandbox has the name.
    - Free port blocks: each task holds one block of 10 ports from 30000 up (999 blocks). The files in
      `${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}/ports` are the blocks in use.
-4. **Print one line per task** as a fenced block, ready to run, and run none of them. Say where it runs: the
-   owner's terminal for a project file with `secrets`, `lifecycle` or `bindings`, or with `sbx-kit-github`; else `!`
-   in Claude works too.
+4. **Print one line per task** as a fenced block, ready to run, and run none of them. It runs in the owner's
+   terminal; say so, with the reason in one line.
 
    ```bash
    sbx-task new <project> <task-1> <branch-1>
@@ -47,8 +46,9 @@ A request such as "three tasks for these tickets" becomes one task per item.
    With `sbx-kit-github`, the token line of each task goes before its `new` line in the same block:
    `sbx secret set github --sandbox <task-1> --command '<absolute path of a secret store command>'`.
 
-   No `--yes` when the project file or the template overlay has `secrets`, `bindings` or `lifecycle`; `sbx-task`
-   refuses it there anyway. sbx shows its plan and asks the owner.
+   No `--yes` when the project file or the template overlay has `secrets`, `bindings` or `lifecycle`, or names
+   `sbx-kit-github`; `sbx-task` refuses it there anyway. sbx shows its plan and asks the owner.
+   In isolated mode, `new` refuses a task name whose saved branches are still in the repo (see "Remove").
 5. **Ports:** `sbx-task ls` prints `<task> <project> <branch> <portBase>`. A project port `portN` is
    `portBase + N` on the Mac: `http://localhost:<portBase>` for `port0`.
 
@@ -57,21 +57,36 @@ A request such as "three tasks for these tickets" becomes one task per item.
 - **List:** `sbx-task ls`.
 - **Attach** (the owner, in a terminal): `sbx-task run <task>` for the Claude session. A shell in the sandbox: in the
   project folder, `sbx exec -it <task> zsh`.
-- **Remove** (the owner, in their terminal: sbx refuses `rm` without one): `sbx-task rm <task>`. It first runs the unpushed-work check in the sandbox. A refusal exits
-  1 and prints one line per piece of work, `<repo>: <reason>`:
+- **Remove** (the owner, in their terminal: sbx refuses `rm` without one): `sbx-task rm <task>`. It first runs the
+  unpushed-work check in the sandbox. A refusal exits 1 and prints one line per piece of work, `<repo>: <reason>`:
   - `dirty tree`, `stash`, `detached HEAD not on a remote branch`, `git status failed`
   - `branch <branch> has no upstream`, `branch <branch> is ahead of <upstream>`,
     `branch <branch> has a gone upstream <upstream>`
 
-  In isolated mode (`clone: true`), `rm` first fetches the VM's branches into the repo on the Mac, under
-  `refs/sandboxes/<task>/`, so a commit or an unpushed branch does not block it. Uncommitted work (`dirty tree`),
-  stashes and a detached HEAD on no branch still do, as do all findings in repos below the workspace root. To get work
-  back earlier, run `git fetch sandbox-<task>` in the repo on the Mac, then push from the Mac. If the fetch fails,
-  `rm` refuses with `cannot fetch the work of <task> into <repo>`.
-
   Then the work gets pushed in that task's session, and the owner runs `rm` again. `sbx-task rm --force` skips the
   check and the work is lost: name it only after the owner says the work may go, and the owner runs it in their
   terminal. It is never a way around a prompt or a missing terminal.
+- **Remove in isolated mode** (`clone: true`, as recorded at `new`): `rm` first fetches the VM's branches into the
+  repo on the Mac, under `refs/sandboxes/<task>/`, so a commit or an unpushed branch does not block it. For the repo
+  at the workspace root the check then reports only what a fetch cannot save: `dirty tree`, `stash`,
+  `detached HEAD not on a branch`, `git status failed`. Repos below the workspace root keep the full check above.
+  `rm --force` also skips the fetch: the branches in the VM are lost.
+  - **Get a branch back** after `rm`. These refs do not show in `git branch -a`;
+    `git -C <repo> for-each-ref refs/sandboxes/<task>/` lists them. The owner runs, in the repo on the Mac,
+    `git branch <local> refs/sandboxes/<task>/<branch>`, then pushes `<local>` from the Mac.
+  - **Get work back earlier**, while the task lives. The owner runs the same fetch as `rm` in the repo on the Mac
+    (heads only, into the task's refs, no tags, whatever the remote's own config says), then the step above:
+    `git fetch --no-tags --no-recurse-submodules sandbox-<task> '+refs/heads/*:refs/sandboxes/<task>/*'`.
+  - `cannot fetch the work of <task> into <repo> (git fetch sandbox-<task> failed); ...`: the fetch failed. You check
+    that the sandbox runs (`sbx ls` in the project folder) and that the repo has the remote `sandbox-<task>`
+    (`git -C <repo> remote -v`); else [debug](debug.md).
+  - `no branch of <task> is saved in <repo> under refs/sandboxes/<task>/; ...`: the fetch brought no branch. Find out
+    why before anyone names `--force`.
+  - `the branches of an earlier task <task> are saved in <repo> under refs/sandboxes/<task>/; push or delete them, or
+    pick another name` (from `new`): a removed task of that name left its branches there, and the fetch of the new
+    task would overwrite them. Get each branch back and push it, or pick another task name. Only after the owner
+    says the saved work may go, the owner deletes each ref:
+    `git -C <repo> update-ref -d refs/sandboxes/<task>/<branch>`.
 - **Other refusals of `run` and `rm`:**
   - `task <task> was created in instance <a>, but <project folder>/.sbx-instance now names <b>`: put the marker back
     as it was.
@@ -79,10 +94,11 @@ A request such as "three tasks for these tickets" becomes one task per item.
   - The project folder is gone: put it back, or the owner deletes the record `tasks/<task>.env` and the port block
     file `ports/<portBase>` in the state folder.
 - **Template refresh.** `sbx-task new` warns:
-  `sbx-task: the base of project <project> changed after its template was saved, so <task> starts from the old base. Run 'sbx-task template <project>' to save the template again.`
-  The owner then runs `sbx-task template <project>`, in their terminal for a project file with `secrets`,
-  `lifecycle` or `bindings` (with `sbx-kit-github`, after the token line for `<project>-tpl`). The template task `<project>-tpl` is created, saved as `sbx-stack-<project>:latest`, and removed;
-  new tasks start from it.
+  `sbx-task: the base of project <project> changed after its template was saved, so <task> starts from the old
+  base. Run 'sbx-task template <project>' to save the template again.`
+  The owner then runs `sbx-task template <project>` in their terminal (with `sbx-kit-github`, after the token line
+  for `<project>-tpl`). The template task `<project>-tpl` is created, saved as `sbx-stack-<project>:latest`, and
+  removed; new tasks start from it.
 
 ## Add a layer
 
@@ -95,7 +111,7 @@ A request such as "three tasks for these tickets" becomes one task per item.
    `sbxenv.yaml.new` over `sbxenv.yaml`; when the owner says no, delete it.
 4. Print the owner steps of the kit row (host script, setting, token).
 5. Running tasks keep their kits; new tasks get the layer. Offer a new project template: `sbx-task template
-   <project>`, which the owner runs (in their terminal when the file now has `secrets`, `bindings` or `lifecycle`).
+   <project>`, which the owner runs in their terminal.
 
 ## Update
 

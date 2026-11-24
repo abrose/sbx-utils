@@ -8,11 +8,11 @@ gets a report (topic [report](report.md)), and nothing in its place.
   project's instance: `sbx-instance which|list|check`, `sbx-instance run <instance> -- settings ls`, `sbx version`,
   `sbx ls`, `sbx template ls`, `sbx policy log`, `sbx-task ls`, `sbx-broker log`, `launchctl list`, `ls` of the state
   folder, `date -r` of a task record, `yq` on the project file.
-- **Every command that changes state goes to the owner,** printed as a fenced block. sbx asks before host commands and
-  before `rm`, and without a terminal it refuses. `!` in Claude has no terminal. So a command that may prompt
-  (`sbx-task new` or `template` for a file with `secrets`, `lifecycle` or `bindings`, every `sbx-task rm`,
-  `sbx env rm`, a host script that prompts) runs in the owner's terminal. Never suggest `--yes` or `--force` to get
-  around a prompt.
+- **Every command that changes state goes to the owner,** printed as a fenced block. sbx asks for confirmation before
+  host commands, before the first create with a workspace and before `rm`, and without a terminal it refuses. `!` in
+  Claude has no terminal. So every `sbx-task` command except `ls`, every `sbx env rm` and a host script that prompts
+  run in the owner's terminal; say so, with that reason in one line. Never suggest `--yes` or `--force` to get around
+  a prompt.
 - **A fix of the project file** goes the way of "Add a layer" in [tasks](tasks.md): `sbxenv.yaml.new` in the project
   folder, `diff -u`, moved over only after the owner agrees.
 - **A blocked host:** name the host, the method and the kit that should own the rule. Never add a rule, never approve
@@ -82,7 +82,8 @@ entries after the task's start: `sbx-task` writes the record `tasks/<task>.env` 
 
 ```bash
 date -r <state folder>/tasks/<task>.env +%Y-%m-%dT%H:%M:%S
-sbx policy log <task> --json --limit 0 | jq --arg since '<the time above>' '.blocked[]? | select(.last_seen[0:19] >= $since)'
+sbx policy log <task> --json --limit 0 |
+  jq --arg since '<the time above>' '.blocked[]? | select(.last_seen[0:19] >= $since)'
 ```
 
 Blocked entries for `deb.debian.org:80` and `dhi.io:80` are expected in every sandbox: the agent kit's apt refresh
@@ -128,7 +129,7 @@ Only for a project with `sbx-kit-docker`.
 |---|---|---|
 | Docker Hub pulls fail or are slow | The owner runs `<sbx-kit-docker clone>/host/sbx-docker-mirror status` ([its answers](https://github.com/abrose/sbx-kit-docker#the-mirror-script)). A running mirror must use the kit's `mirrorPort` | Not running: the owner runs `host/sbx-docker-mirror up`, with Docker Desktop running |
 | `no space left on device` in Docker, or the kit's [disk warning](https://github.com/abrose/sbx-kit-docker#what-it-does) | You run `sbx-instance run <instance> -- settings ls`: `sandbox.disk.dockerVolume` | The owner runs `sbx-instance run <instance> -- settings set sandbox.disk.dockerVolume 25g`, then a new task |
-| sbx refuses to start the sandbox: `docker daemon failed to start inside the sandbox` | An invalid `/etc/docker/daemon.json` ([limits](https://github.com/abrose/sbx-kit-docker#limits)) | Remove the task and create it again, in the owner's terminal. `sbx-task rm <task>` stops, as its unpushed-work check cannot run: `cannot check <task> for unpushed work (sbx exec exit <n>); 'sbx-task rm --force' skips the check`, or sbx's own error. In isolated mode the work in that VM cannot be pushed any more: name the loss. Only after the owner says the work may go, the owner runs `sbx-task rm --force <task>`, then `sbx-task new`. When the kit wrote the bad file: a report |
+| sbx refuses to start the sandbox: `docker daemon failed to start inside the sandbox` | An invalid `/etc/docker/daemon.json` ([limits](https://github.com/abrose/sbx-kit-docker#limits)) | Remove the task and create it again, in the owner's terminal. `sbx-task rm <task>` stops, as its unpushed-work check cannot run: `cannot check <task> for unpushed work (sbx exec exit <n>); 'sbx-task rm --force' skips the check`, or sbx's own error. In isolated mode it stops first at the fetch: `cannot fetch the work of <task> into <repo> (git fetch sandbox-<task> failed); 'sbx-task rm --force' skips the fetch and the check, and the branches in the VM are lost`. Then the work in that VM cannot be pushed or fetched any more: name the loss. Only after the owner says the work may go, the owner runs `sbx-task rm --force <task>`, then `sbx-task new`. When the kit wrote the bad file: a report |
 | An image of another registry, or a host that a container fetches from, is blocked | No catalog kit has its rule | Check 4: a report |
 
 Details: [the mirror script](https://github.com/abrose/sbx-kit-docker#the-mirror-script) and

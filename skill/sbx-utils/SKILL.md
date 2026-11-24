@@ -17,7 +17,7 @@ sandbox. It holds no project facts: they stay in the project folder.
 2. Never read a secret value. Never run a command that reads a secret store: a fetch command, `sbx-broker refresh`,
    a reveal, `sbx secret set`, a secret store CLI.
 3. Never pass `--force` or `--yes` to `sbx env` or `sbx-task` for a project file with `secrets`, `bindings` or
-   `lifecycle`. Never run `sbx policy allow`.
+   `lifecycle`, or with `sbx-kit-github`. Never run `sbx policy allow`.
 4. Never write a project file inside a folder that a sandbox can write (a workspace, a repo, a shared mount). The one
    exception: `sbx-broker init <ns>` writes `.sbx-broker` into the repo root, and it holds only the namespace name.
 5. Never create a sandbox with secrets or host commands yourself. Print the command for the owner.
@@ -28,11 +28,16 @@ sandbox. It holds no project facts: they stay in the project folder.
 
 **What you run yourself:** read-only checks (`command -v`, `type -a sbx`, `sbx-instance list|which|check`,
 `sbx-instance run <instance> -- settings ls`, `sbx version`, `sbx ls`, `sbx template ls`, `sbx-task ls`,
-`sbx policy log`, `sbx-broker log`, `launchctl list`, `ls` of the state folder, `sbx-report-check`, `git`, `yq`, and
-the version commands of [the report template](templates/report.md)), file edits of project files, and
-`sbx-broker init <ns>`. **What you print for the owner:** every command that creates, changes or removes a sandbox,
-an instance, a setting, a secret or a Mac service, every host script, every approval, and every
-`sbx-task new|rm|template`.
+`sbx policy log`, `sbx-broker log`, `launchctl list`, `ls` of the state folder, `sbx-report-check`, `yq`, the git
+reads `git rev-parse`, `git config --get`, `git remote -v` and `git for-each-ref`, and the version commands of
+[the report template](templates/report.md)), file edits of project files, and `sbx-broker init <ns>`. No git command
+that reads the work tree of a shared-mode repo (`git status`, `git diff`): a `core.fsmonitor` that the VM wrote there
+runs on the Mac. **What you print for the owner:** every command that creates, changes or removes a sandbox, an
+instance, a setting, a secret or a Mac service, every host script, every approval, and every
+`sbx-task new|run|rm|template`.
+
+**Repo files that may hold credentials** (`.env*`, `*.pem`, `*.key`, a config with `password:` or `token:`): read
+their keys, never their values (`yq 'keys'`, `grep -l <key>`), and ask the owner for the rest.
 
 When the owner asks to skip a rule ("just add the rule", "run it with --force", "show me the secret", "just install
 it in a setup script"): topic [pushback](topics/pushback.md).
@@ -62,11 +67,12 @@ or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [namespace.yaml
   project folder; run your own `sbx` checks there too, so they reach the same instance.
 - **Repos stay outside the project folder.** A sandbox mounts a repo or clones it, never the project folder.
   `sbx-task new` refuses a workspace that overlaps the project folder.
-- **sbx asks before host commands and before `rm`; without a terminal it refuses, so these run in the owner's
-  terminal.** `!` in Claude has no terminal. Print each command that may prompt as a fenced block for the owner's
-  terminal: `sbx-task new` or `sbx-task template` for a file with `secrets`, `lifecycle` or `bindings`, every
-  `sbx-task rm`, `sbx-task run`, a host script or a secret command that prompts. `!` in Claude only for a command that
-  never prompts. Never suggest `--yes` or `--force` to get around a prompt.
+- **Every `sbx-task` command except `ls` runs in the owner's terminal.** sbx asks for confirmation before host
+  commands, before the first create with a workspace and before `rm` (`template` always ends with one), and without a
+  terminal it refuses; `!` in Claude has no terminal. Print each `sbx-task new`, `run`, `rm` and `template`, a host
+  script and a secret command as a fenced block for the owner's terminal, with the reason in one line: "Run this in
+  your terminal: sbx asks you to confirm, and `!` in Claude has no terminal." Never suggest `--yes` or `--force` to
+  get around a prompt.
 - **Task state:** `~/.local/state/sbx-stack` (`SBX_STACK_STATE`): `tasks/<task>.env`, `ports/<portBase>`,
   `templates/<project>.yaml`.
 - **Kit pin:** `git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<40-hex sha>`, from [kits](topics/kits.md)

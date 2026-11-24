@@ -78,8 +78,8 @@ lines or network rules into the project file or its `setup/` scripts in place of
 - Isolated mode (`clone: true`) is for a project with **one** repo. A project with several repos uses shared mode on
   the folder that holds them, after you name the risk above, or gets a report when the owner wants isolation.
 - In isolated mode the work lives in the VM, and sbx adds a remote `sandbox-<task>` to the repo on the Mac while the
-  task lives. `git fetch sandbox-<task>` there brings the VM's branches to the Mac; `sbx-task rm` does that fetch
-  first (see [tasks](tasks.md)).
+  task lives. `sbx-task rm` first fetches the VM's branches from it into `refs/sandboxes/<task>/` of that repo; the
+  owner gets a branch back from there (see [tasks](tasks.md), "Remove in isolated mode").
 
 ### 5. Write the files and show each one
 
@@ -87,14 +87,15 @@ lines or network rules into the project file or its `setup/` scripts in place of
    step 2. The only `secrets`, `bindings` and `lifecycle` lines are those of a kit row; a secret command names its
    program by its absolute path and never holds a value.
 2. With sbx-broker: the namespace (topic [broker](broker.md)).
-3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle` means: every create
-   runs without `--yes`, in the owner's terminal, and sbx asks the owner.
+3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle`, or with
+   `sbx-kit-github`, means: every create runs without `--yes`, and sbx asks the owner.
 
 ### 6. The owner's commands, in order
 
-sbx asks before host commands and before `rm`; without a terminal it refuses, so these run in the owner's terminal.
-`!` in Claude has no terminal. Print the commands, filled in, as fenced blocks in this order, and say for each block
-where it runs. Leave out the lines of layers the project does not have.
+sbx asks for confirmation before host commands, before the first create with a workspace and before `rm`, and
+without a terminal it refuses; `!` in Claude has no terminal. Print the commands, filled in, as fenced blocks in this
+order, and say for each block where it runs and why. Every `sbx-task` command runs in the owner's terminal. Leave out
+the lines of layers the project does not have.
 
 1. The gaps of "Check the Mac".
 2. The owner steps of each kit row in [kits](kits.md) (the Docker mirror, the disk size, a token in the secret
@@ -106,9 +107,9 @@ where it runs. Leave out the lines of layers the project does not have.
    cd <repo> && sbx-broker refresh
    ```
 
-4. The first task, which proves the setup, and the project template. In the owner's terminal when the project file
-   has `secrets`, `bindings` or `lifecycle`, or the project uses `sbx-kit-github`; else `!` in Claude works too. The
-   `sbx secret set` lines only with `sbx-kit-github`, each before the create of its sandbox:
+4. The first task, which proves the setup, and the project template, in the owner's terminal: "Run this in your
+   terminal: sbx asks you to confirm, and `!` in Claude has no terminal." The `sbx secret set` lines only with
+   `sbx-kit-github`, each before the create of its sandbox:
 
    ```bash
    sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'

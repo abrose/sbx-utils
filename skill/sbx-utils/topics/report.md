@@ -41,9 +41,9 @@ words, so a project word in angle brackets is still found.
 
 `sbx-report-check` also ignores the fixed parts of public catalog pins (`git+https://github.com/abrose/sbx-kit-`
 and `.git#ref=<sha>`, `docker.io/docker/sbx-kit-`); the kit name and the tag of a pin are still checked. It also
-ignores a piece of a project word that names a public technology: `java` in a
-repo named `sample-java-pg`. The list is `lib/public-words.txt`; it also counts as generic for words from the project files. A technology word the report must name (the layer of a
-missing kit) passes only when it is on that list; every other word stays a project word.
+ignores a piece of a project word that names a public technology: `java` in a repo named `sample-java-pg`. The list
+is `lib/public-words.txt`; it also counts as generic for words from the project files. A technology word the report
+must name (the layer of a missing kit) passes only when it is on that list; every other word stays a project word.
 
 - Project facts: the project, the client, repo, host, service, database and secret names, the namespace, ports, the
   GitHub owner of the repos (`<org-a>`), user names (`<user-a>`), paths. A path becomes
@@ -53,13 +53,17 @@ missing kit) passes only when it is on that list; every other word stays a proje
 - Never a secret value, never an environment dump, never the output of `sbx-broker status`.
 
 **Then read "Error text" and "What was tried" line by line, before the check.** The check knows only the project
-folder name, the project file, the namespace file and the repos of the workspace. It does not see what the debug
-checks put into a report most often:
+folder (its name, the project file, `.sbx-instance`, the notes at its top level and the files below `setup/`), the
+task and branch names in the task records of the project, the namespace files, and the repos of the workspace (with a
+folder that holds several repos, each repo one or two folders below it). Most of these are weak words: a word that is
+also a dictionary or public word passes (an instance named `check`, the `feature` of a branch `feature/ab-1`). It
+does not see what the debug checks put into a report most often:
 
 - hosts and URLs that show up only in command output and logs: `sbx policy log`, the create and hook output,
-  upstreams in `sbx-broker log`. A project host is never in the project file, so a blocked-host report is exactly
+  upstreams in `sbx-broker log`. A project host is rarely in the project folder, so a blocked-host report is exactly
   what the check cannot see;
-- task and branch names, also in the columns of `sbx-task ls` (a ticket id);
+- task and branch names of tasks that are gone (their records are deleted), and the parts of a task or branch name
+  that are common words;
 - paths with the Mac's user name (`/Users/<user-a>/...`: write `~/...`);
 - anything from the repo's code: package, module, class, service and table names, URLs in its config;
 - a client, a person or a product named in the chat.
@@ -78,7 +82,7 @@ sbx-report-check <projects root>/<project>/report-<yyyy-mm-dd>-<short-topic>.md 
 |---|---|---|
 | 0 | nothing | The report is clean: step 4 |
 | 1 | the project words the report still holds, one per line | Rewrite each place of each word with its placeholder or with other words, then run the check again. Never weaken the check: no change to the project file, the namespace file, a repo or the folder argument to make a word go away, and no misspelled, split or joined form of the word |
-| 2 | a usage or input problem | **Never clean.** Fix the input: the paths of the two arguments; with no `sbxenv.yaml` yet (a missing kit found during setup), write `.sbx-instance` and `sbxenv.yaml` first, without the missing layer; a workspace that is no plain path, fix the project file (`sbx-task` needs a plain path too). When you cannot fix it, tell the owner: the report stays in the project folder, unchecked, and does not go out |
+| 2 | a usage or input problem | **Never clean.** Fix the input: the paths of the two arguments; with no `sbxenv.yaml` yet (a missing kit found during setup), write `.sbx-instance` and `sbxenv.yaml` first, without the missing layer; a workspace that is no plain path, fix the project file (`sbx-task` needs a plain path too); a `.sbx-broker` whose namespace file is missing, or a link in the project folder that leads to no file, tell the owner. When you cannot fix it, tell the owner: the report stays in the project folder, unchecked, and does not go out |
 | other | `command not found` or another error | Not clean. "Check the Mac" in [setup](setup.md) |
 
 Run the check until it prints nothing and exits 0. Each change to the report, also one the owner asks for, runs it
