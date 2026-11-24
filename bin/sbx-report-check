@@ -65,11 +65,25 @@ strong_hits() {
     }' "$1" "$2" "$3"
 }
 
-# add_strong <text>: the whole tokens of the text are strong words; their parts are weak words.
-# add_weak <text>: the tokens and parts of the text are weak words.
+# cfg_values <repo> <key regexp> <with keys>: prints the whole values of the git config entries that match (a value
+# may hold spaces); with keys = 1 it prints the subsection name too (the base of url.<base>.insteadOf).
+cfg_values() {
+  {
+    git config --file "$1/.git/config" --includes -z --get-regexp "$2" 2>/dev/null || true
+    git -C "$1" config --includes -z --get-regexp "$2" 2>/dev/null || true
+  } | tr '\0' '\001' | awk -v keys="$3" '
+    BEGIN { RS = "\001" }
+    { i = index($0, "\n"); k = substr($0, 1, i - 1); v = substr($0, i + 1)
+      if (keys == 1) { sub(/^url\./, "", k); sub(/\.(insteadof|pushinsteadof)$/, "", k); print k }
+      print v }'
+}
+
+# add_strong <text>: the whole tokens of the text are strong words, and so are their parts (4 or more characters):
+# descriptive parts of a name are project facts, even when they are common words.
+# add_weak <text>: the tokens and parts of the text are weak words (skipped when generic).
 add_strong() {
   printf '%s\n' "$1" | whole >>"$work/strong"
-  printf '%s\n' "$1" | tokens >>"$work/weak"
+  printf '%s\n' "$1" | tokens >>"$work/sparts"
 }
 add_weak() { printf '%s\n' "$1" | tokens >>"$work/weak"; }
 
@@ -78,11 +92,14 @@ add_repo() {
   local repo=$1 ns nsfile keys urls
   add_strong "${repo##*/}"
   [ -d "$repo" ] || return 0
-  # Only the URL values count (not "origin", "fetch", "https"): drop the scheme and the user "git@"; host, port, other
-  # users and path stay. The config file is read directly so that a repo git refuses (ownership) still counts.
-  urls=$(git config --file "$repo/.git/config" --get-regexp '^remote\..*\.url$' 2>/dev/null ||
-    git -C "$repo" config --get-regexp '^remote\..*\.url$' 2>/dev/null || true)
-  urls=$(printf '%s\n' "$urls" | awk 'NF >= 2 { print $2 }' | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^git@##')
+  # Only URL values count (not "origin", "fetch", "https"): drop the scheme and the user "git@"; host, port, other
+  # users and path stay. The union of the raw values (url, pushurl, the bases of insteadOf rewrites; the config file
+  # is read directly so that a repo git refuses still counts) and the effective URLs of git remote -v.
+  urls=$({
+    cfg_values "$repo" '^remote\..*\.(url|pushurl)$' 0
+    cfg_values "$repo" '^url\..*\.(insteadof|pushinsteadof)$' 1
+    git -C "$repo" remote -v 2>/dev/null | sed -E 's/^[^[:space:]]+[[:space:]]+//; s/ \((fetch|push)\)$//' || true
+  } | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^git@##' | sort -u)
   add_strong "$urls"
   [ -f "$repo/.sbx-broker" ] || return 0
   ns=$(head -n 1 "$repo/.sbx-broker" | tr -d '[:space:]')
@@ -110,6 +127,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 : >"$work/strong"
 : >"$work/weak"
+: >"$work/sparts"
 : >"$work/generic"
 
 add_strong "${dir##*/}"
@@ -142,6 +160,7 @@ done
 
 sort -u "$work/strong" >"$work/strong.s"
 sort -u "$work/weak" >"$work/weak.s"
+sort -u "$work/sparts" >"$work/sparts.s"
 sort -u "$work/generic" >"$work/generic.s"
 comm -23 "$work/weak.s" "$work/generic.s" >"$work/checked"
 
@@ -160,6 +179,7 @@ whole <"$work/report.txt" | sort -u >"$work/report.whole3"
 tr '[:upper:]' '[:lower:]' <"$work/report.txt" | tr -cd 'a-z0-9' >"$work/report.flat"
 found=$({
   comm -12 "$work/report" "$work/checked"
+  comm -12 "$work/report" "$work/sparts.s"
   strong_hits "$work/strong.s" "$work/report.whole" "$work/report.flat"
 } | sort -u | drop_parts)
 [ -z "$found" ] || {

@@ -139,6 +139,38 @@ test_common_strong_word_with_separator() {
   assert_eq shop "$out"
 }
 
+test_generic_part_of_name_flagged() {
+  mv "$tmp/work/acme-repo" "$tmp/work/acme-orders"
+  printf 'agent: sbx-kit-claude\nworkspace: ../acme-orders\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  git -C "$tmp/work/acme-orders" remote remove origin
+  rm -f "$tmp/work/acme-orders/.sbx-broker"
+  run_check 'the orders job'
+  assert_eq 1 "$rc"
+  assert_eq orders "$out"
+}
+
+test_remote_url_with_spaces() {
+  git -C "$tmp/work/acme-repo" remote set-url origin 'file:///tmp/acme space/thing.git'
+  run_check 'the space is full'
+  assert_eq 1 "$rc"
+  assert_eq space "$out"
+  run_check 'the thing is full'
+  assert_eq 1 "$rc"
+  assert_eq thing "$out"
+}
+
+test_pushurl_flagged() {
+  git -C "$tmp/work/acme-repo" config remote.origin.pushurl git@push.zorb-corp.example:grp/proj.git
+  run_check 'pushing to push.zorb-corp.example fails'
+  assert_eq 1 "$rc"
+}
+
+test_insteadof_base_flagged() {
+  git -C "$tmp/work/acme-repo" config url.https://mirror.qux-corp.example/.insteadOf git.acme-corp.example:
+  run_check 'cloning from mirror.qux-corp.example fails'
+  assert_eq 1 "$rc"
+}
+
 test_remote_noise_not_flagged() {
   run_check 'origin fetch push https ssh url'
   assert_eq 0 "$rc"
@@ -203,9 +235,10 @@ test_dictionary_project_name() {
 }
 
 test_output_has_no_report_line() {
+  # "token" is a part of the secret name ledger_token, so it is a hit too; the line itself is never printed
   run_check 'the token for acme-shop failed'
   assert_eq 1 "$rc"
-  assert_eq acme-shop "$out"
+  assert_eq "$(printf 'acme-shop\ntoken')" "$out"
 }
 
 test_output_sorted() {
