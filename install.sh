@@ -28,8 +28,13 @@ bin=${SBX_UTILS_BIN:-$HOME/.local/bin}
 
 # Follows the links of a path to the end, so the answer is where the file really is.
 resolve() {
-  local p=$1 target
+  local p=$1 target hops=0
   while [ -L "$p" ]; do
+    hops=$((hops + 1))
+    if [ "$hops" -gt 40 ]; then
+      echo "install.sh: too many links to follow from $1" >&2
+      return 1
+    fi
     target=$(readlink "$p")
     case $target in
       /*) p=$target ;;
@@ -40,6 +45,7 @@ resolve() {
 }
 
 problems=0
+resolved=
 for cmd in yq jq git sbx-instance sbx-broker gitleaks shellcheck; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "install.sh: missing: $cmd" >&2
@@ -52,7 +58,8 @@ if [ -z "$sbx_path" ]; then
   echo "install.sh: missing: sbx (the sbx-instances wrapper, bin/sbx of sbx-instances)" >&2
   problems=1
 else
-  case $(resolve "$sbx_path") in
+  resolved=$(resolve "$sbx_path") || resolved=
+  case $resolved in
     */sbx-instances/bin/sbx) ;;
     *)
       echo "install.sh: the first sbx in PATH is $sbx_path, not the sbx-instances wrapper" \
@@ -73,8 +80,10 @@ while [ "$i" -lt "${#links[@]}" ]; do
   link=${links[$i]}
   target=${links[$((i + 1))]}
   i=$((i + 2))
-  if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
-    continue
+  if [ -L "$link" ]; then
+    case $(readlink "$link") in
+      "$root"/*) continue ;;
+    esac
   fi
   if [ -e "$link" ] || [ -L "$link" ]; then
     echo "install.sh: $link exists and is not a link of this install. Nothing is changed." \
@@ -91,7 +100,11 @@ while [ "$i" -lt "${#links[@]}" ]; do
   target=${links[$((i + 1))]}
   i=$((i + 2))
   mkdir -p "$(dirname "$link")"
-  [ -L "$link" ] || ln -s "$target" "$link"
+  if [ -L "$link" ]; then
+    [ "$(readlink "$link")" = "$target" ] && continue
+    rm "$link"
+  fi
+  ln -s "$target" "$link"
 done
 
 echo "The links are in $bin."

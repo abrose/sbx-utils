@@ -37,7 +37,7 @@ setup() {
   export HOME=$tmp/home
   export SBX_UTILS_BIN=$HOME/.local/bin
   mkdir -p "$HOME" "$tmp/stubs" "$tmp/basics" "$tmp/sbx-instances/bin"
-  for cmd in dirname readlink mkdir ln; do
+  for cmd in dirname readlink mkdir ln rm; do
     ln -s "$(command -v "$cmd")" "$tmp/basics/$cmd"
   done
   for cmd in yq jq git sbx-instance sbx-broker gitleaks shellcheck; do
@@ -101,6 +101,36 @@ test_foreign_file_kept() {
 }
 
 test_skills_link() {
+  run_install --skills "$HOME/.claude-x"
+  assert_eq 0 "$rc"
+  assert_eq "$root/skill/sbx-utils" "$(readlink "$HOME/.claude-x/skills/sbx-utils")"
+}
+
+test_stale_link_replaced() {
+  mkdir -p "$SBX_UTILS_BIN"
+  ln -s "$root/bin/old-name" "$SBX_UTILS_BIN/sbx-task"
+  run_install
+  assert_eq 0 "$rc"
+  assert_eq "$root/bin/sbx-task" "$(readlink "$SBX_UTILS_BIN/sbx-task")"
+}
+
+test_other_clone_link_kept() {
+  mkdir -p "$SBX_UTILS_BIN"
+  ln -s /other-clone/bin/sbx-task "$SBX_UTILS_BIN/sbx-task"
+  run_install
+  assert_eq 1 "$rc"
+  assert_eq /other-clone/bin/sbx-task "$(readlink "$SBX_UTILS_BIN/sbx-task")"
+}
+
+test_relative_wrapper_link() {
+  rm "$tmp/stubs/sbx"
+  ln -s ../sbx-instances/bin/sbx "$tmp/stubs/sbx"
+  run_install
+  assert_eq 0 "$rc"
+}
+
+test_skills_folder_created() {
+  mkdir -p "$HOME/.claude-x"
   run_install --skills "$HOME/.claude-x"
   assert_eq 0 "$rc"
   assert_eq "$root/skill/sbx-utils" "$(readlink "$HOME/.claude-x/skills/sbx-utils")"
