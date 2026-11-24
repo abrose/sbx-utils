@@ -429,6 +429,7 @@ test_new_refuses_project_without_marker() {
   assert_eq 1 "$rc"
   case $err in *"no .sbx-instance in"*) ;; *) fail "stderr: $err" ;; esac
   assert_eq "" "$(cat "$STUB_LOG")"
+  assert_eq "" "$(cat "$STUB_CWD_LOG")"
   no_state
 }
 
@@ -439,6 +440,7 @@ test_new_refuses_when_which_fails() {
   assert_eq 1 "$rc"
   case $err in *"sbx-instance which"*) ;; *) fail "stderr: $err" ;; esac
   assert_eq "" "$(cat "$STUB_LOG")"
+  assert_eq "" "$(cat "$STUB_CWD_LOG")"
   no_state
 }
 
@@ -448,21 +450,25 @@ test_new_records_instance() {
 }
 
 test_run_refuses_changed_instance() {
-  local rc=0 err
+  local rc=0 err before
   "$sbx_task" new --yes demo t1
   printf 'other\n' >"$SBX_PROJECTS/demo/.sbx-instance"
+  before=$(wc -l <"$STUB_CWD_LOG")
   err=$("$sbx_task" run t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
+  assert_eq "$before" "$(wc -l <"$STUB_CWD_LOG")"
   case $err in *check*other*) ;; *) fail "stderr: $err" ;; esac
   assert_log_lacks "env run"
 }
 
 test_rm_refuses_changed_instance() {
-  local rc=0 err
+  local rc=0 err before
   "$sbx_task" new --yes demo t1
   printf 'other\n' >"$SBX_PROJECTS/demo/.sbx-instance"
+  before=$(wc -l <"$STUB_CWD_LOG")
   err=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
+  assert_eq "$before" "$(wc -l <"$STUB_CWD_LOG")"
   case $err in *check*other*) ;; *) fail "stderr: $err" ;; esac
   assert_log_lacks "env rm"
   assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
@@ -505,6 +511,24 @@ test_rm_caps_output() {
   out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
   assert_eq 50 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+  assert_eq 1 "$(sed -n 1p <<<"$out")"
+  assert_eq 50 "$(sed -n 50p <<<"$out")"
+  ! grep -qx 51 <<<"$out" || fail "line 51 printed"
+}
+
+test_rm_strips_c1_controls() {
+  local rc=0 out
+  "$sbx_task" new --yes demo t1
+  export STUB_EXEC_OUT=$'\233\302\233work: y' STUB_EXEC_RC=1
+  out=$("$sbx_task" rm --yes t1 2>/dev/null) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "work: y" "$out"
+  case $out in *$'\233'* | *$'\302'*) fail "output holds a C1 byte" ;; esac
+}
+
+test_relative_projects_root() {
+  (cd "$tmp" && SBX_PROJECTS=projects "$sbx_task" new --yes demo t1)
+  assert_log_has "env create --name t1 --env-arg task=t1 --env-arg branch=t1 --env-arg portBase=30000 --force $tmp/projects/demo/sbxenv.yaml"
 }
 
 git_q() {

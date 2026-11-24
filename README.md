@@ -34,6 +34,9 @@ instance. Each task gets a block of 10 Mac ports from 30000 up; a project file m
 `--yes` passes `--force` to `sbx env`. `sbx-task` refuses it when the project file or the template overlay has
 `secrets` or `lifecycle`: run those without `--yes` in a terminal, so sbx asks the owner before it runs a host command.
 
+`rm` refuses when the project folder of a task is gone or names another instance; to drop such a task, put the
+project folder back, or delete its record `tasks/<task>.env` and its port block file below the state folder.
+
 `new` refuses a name that sbx already uses. `rm` releases the state of a task whose sandbox is gone, without a call to
 `sbx env`.
 
