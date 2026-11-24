@@ -191,6 +191,49 @@ test_glued_name() {
   assert_eq acme-shop "$out"
 }
 
+test_github_remote_public_names_pass() {
+  local url
+  # the repo folder has the repo's name: acme-repo would make the word "repo" of the template a project word
+  mv "$tmp/work/acme-repo" "$tmp/work/flux-api"
+  printf 'agent: sbx-kit-claude\nworkspace: ../flux-api\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  for url in git@github.com:zorbco/flux-api.git https://github.com/zorbco/flux-api.git \
+    ssh://git@ssh.github.com:443/zorbco/flux-api.git https://www.github.com/zorbco/flux-api \
+    git@gitlab.com:zorbco/flux-api.git git@bitbucket.org:zorbco/flux-api.git; do
+    git -C "$tmp/work/flux-api" remote set-url origin "$url"
+    run_check "$(cat "$root/skill/sbx-utils/templates/report.md")
+The kit sbx-kit-github fails; pin git+https://github.com/abrose/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c.
+Hosts: github.com, gitlab.com, bitbucket.org. The <task-a> of <project> on <branch-a> in <repo-a> fails on <host-a>:<port-a>."
+    assert_eq 0 "$rc" || return 1
+    assert_eq "" "$out" || return 1
+  done
+}
+
+test_github_remote_org_and_repo_flagged() {
+  git -C "$tmp/work/acme-repo" remote set-url origin git@github.com:zorbco/flux-api.git
+  run_check 'The org zorbco fails.'
+  assert_eq 1 "$rc"
+  assert_eq zorbco "$out"
+  run_check 'It clones github.com/zorbco/flux-api.'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF flux-api || fail "no flux-api in [$out]"
+}
+
+test_lettered_placeholders_stripped() {
+  mv "$tmp/work/acme-shop" "$tmp/work/task-app"
+  printf '%s\n' 'The <task-a> and <task> of <project> on <branch-a> fail.' >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/task-app" 2>&1) || rc=$?
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_project_word_as_placeholder_flagged() {
+  run_check 'The <acme> build and <shop-a> fail.'
+  assert_eq 1 "$rc"
+  assert_eq "acme
+shop" "$out"
+}
+
 test_namespace_without_secrets() {
   printf 'http:\n  - name: idp\n' >"$HOME/.config/sbx-broker/namespaces/acmens.yaml"
   run_check 'clean text'

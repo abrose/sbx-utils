@@ -92,7 +92,12 @@ prints a line of the report.
   characters. Words in secret paths count only when they are not common words.
 - A project word also counts without separators and inside a longer name: `AcmeShopClient` holds `acme-shop`.
 - Of a git remote, only URLs count: `url`, `pushurl`, the bases of `insteadOf` rewrites and the effective URLs of
-  `git remote -v`. Host, port, user (not `git`) and path count, not the scheme or `origin`.
+  `git remote -v`. Host, port, user (not `git`) and path count, not the scheme or `origin`. A public forge host
+  (`github.com`, `gitlab.com`, `bitbucket.org`, also with `www.` or `ssh.`) does not count; the owner or group and the
+  repo name in its path do.
+- A placeholder `<kind>` or `<kind-a>` is no project word: the kinds of the report rules (`project`, `repo`, `host`,
+  `port`, `secret`, `ns`, `task`, `branch`, `org`, `service`, `kind`) always, another kind only when it is no project
+  word (`<acme>` still counts in a project `acme-shop`).
 
 Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
 a usage problem, an unreadable report, no `sbxenv.yaml` in the folder, or a workspace that cannot be read as a plain

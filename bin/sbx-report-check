@@ -92,14 +92,17 @@ add_repo() {
   local repo=$1 ns nsfile keys urls
   add_strong "${repo##*/}"
   [ -d "$repo" ] || return 0
-  # Only URL values count (not "origin", "fetch", "https"): drop the scheme and the user "git@"; host, port, other
-  # users and path stay. The union of the raw values (url, pushurl, the bases of insteadOf rewrites; the config file
-  # is read directly so that a repo git refuses still counts) and the effective URLs of git remote -v.
+  # Only URL values count (not "origin", "fetch", "https"): drop the scheme, the user "git@" and a public forge host
+  # (github.com, gitlab.com, bitbucket.org, with www. or ssh. and a port), whose name every report may hold; other
+  # hosts, ports, other users and the path (the owner or group and the repo) stay. The union of the raw values (url,
+  # pushurl, the bases of insteadOf rewrites; the config file is read directly so that a repo git refuses still
+  # counts) and the effective URLs of git remote -v.
   urls=$({
     cfg_values "$repo" '^remote\..*\.(url|pushurl)$' 0
     cfg_values "$repo" '^url\..*\.(insteadof|pushinsteadof)$' 1
     git -C "$repo" remote -v 2>/dev/null | sed -E 's/^[^[:space:]]+[[:space:]]+//; s/ \((fetch|push)\)$//' || true
-  } | sed -E 's#^[A-Za-z][A-Za-z0-9+.-]*://##; s#^git@##' | sort -u)
+  } | tr '[:upper:]' '[:lower:]' | sed -E 's#^[a-z][a-z0-9+.-]*://##; s#^git@##' |
+    sed -E 's#(^|@)((www|ssh)\.)?(github\.com|gitlab\.com|bitbucket\.org)(:[0-9]+)?([:/]|$)#\1\6#' | sort -u)
   add_strong "$urls"
   [ -f "$repo/.sbx-broker" ] || return 0
   ns=$(head -n 1 "$repo/.sbx-broker" | tr -d '[:space:]')
@@ -164,8 +167,22 @@ sort -u "$work/sparts" >"$work/sparts.s"
 sort -u "$work/generic" >"$work/generic.s"
 comm -23 "$work/weak.s" "$work/generic.s" >"$work/checked"
 
-# The placeholders of the report rules are not project words, even when a project folder is named like one (acme-repo).
-sed -E 's/<(project|repo|host|port|secret|ns)>/ /g' "$report" >"$work/report.txt"
+# Placeholders, <kind> or <kind-a>, are not project words. The kinds of the report rules go even when a project folder
+# is named like one (acme-repo, task-app). Another kind goes only when it is no project word, so a project name
+# written as <acme> still counts.
+known=' project repo host port secret ns task branch org service kind '
+: >"$work/strip.sed"
+for p in $(grep -oE '<[a-z]+(-[a-z])?>' "$report" | sort -u || true); do
+  k=${p#<}
+  k=${k%>}
+  k=${k%-[a-z]}
+  case $known in
+    *" $k "*) ;;
+    *) ! grep -qxF -- "$k" "$work/strong.s" "$work/sparts.s" "$work/checked" || continue ;;
+  esac
+  printf 's/%s/ /g\n' "$p" >>"$work/strip.sed"
+done
+sed -E -f "$work/strip.sed" "$report" >"$work/report.txt"
 tokens <"$work/report.txt" | sort -u >"$work/report"
 # whole tokens and their parts of 3 or more characters, for the match against whole strong words (crm in CRM-tool)
 whole <"$work/report.txt" | sort -u >"$work/report.whole3"
