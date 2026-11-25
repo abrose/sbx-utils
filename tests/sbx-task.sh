@@ -767,13 +767,26 @@ test_unpushed_stash() {
 test_unpushed_no_upstream() {
   unpushed_fixture
   git_q -C "$ws/clean" switch -c feature
-  assert_eq "clean: branch feature has no upstream" "$(unpushed || true)"
+  assert_eq "" "$(unpushed 2>&1)"
+}
+
+test_unpushed_new_commit_no_upstream() {
+  unpushed_fixture
+  git_q -C "$ws/clean" switch -c feature
+  git_q -C "$ws/clean" commit --allow-empty -m two
+  assert_eq "clean: branch feature has commits on no remote branch" "$(unpushed || true)"
+}
+
+test_unpushed_no_remote_at_all() {
+  git_q init "$tmp/solo"
+  git_q -C "$tmp/solo" commit --allow-empty -m one
+  assert_eq "solo: branch main has commits on no remote branch" "$(cd "$tmp/solo" && sh "$root/lib/unpushed.sh" || true)"
 }
 
 test_unpushed_ahead() {
   unpushed_fixture
   git_q -C "$ws/clean" commit --allow-empty -m two
-  assert_eq "clean: branch main is ahead of origin/main" "$(unpushed || true)"
+  assert_eq "clean: branch main has commits on no remote branch" "$(unpushed || true)"
 }
 
 test_unpushed_nested_repo_and_workspace_repo() {
@@ -817,7 +830,7 @@ test_unpushed_clone_mode_keeps_checks_below_root() {
   git_q clone "$ws/remote.git" "$ws/clean/inner"
   git_q -C "$ws/clean/inner" commit --allow-empty -m three
   out=$(cd "$ws/clean" && sh "$root/lib/unpushed.sh" clone || true)
-  assert_eq "inner: branch main is ahead of origin/main" "$out"
+  assert_eq "inner: branch main has commits on no remote branch" "$out"
 }
 
 clone_force_note="'sbx-task rm --force' skips the fetch and the check, and the branches in the VM are lost"
