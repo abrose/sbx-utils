@@ -1158,10 +1158,10 @@ test_rm_shared_unchanged() {
   local rc=0 out
   clone_project "../../clone-repo"
   "$sbx_task" new --yes cl t1
-  export STUB_EXEC_OUT='clone-repo: branch main is ahead of origin/main' STUB_EXEC_RC=1
+  export STUB_EXEC_OUT='clone-repo: branch main has commits on no remote branch' STUB_EXEC_RC=1
   out=$("$sbx_task" rm --yes t1 2>&1) || rc=$?
   assert_eq 1 "$rc"
-  assert_eq "clone-repo: branch main is ahead of origin/main" "$out"
+  assert_eq "clone-repo: branch main has commits on no remote branch" "$out"
   grep -q 'sh clone$' "$STUB_LOG" && fail "shared mode passed the clone argument"
   assert_log_lacks "^env rm"
 }

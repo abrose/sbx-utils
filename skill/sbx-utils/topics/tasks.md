@@ -60,8 +60,7 @@ A request such as "three tasks for these tickets" becomes one task per item.
 - **Remove** (the owner, in their terminal: sbx refuses `rm` without one): `sbx-task rm <task>`. It first runs the
   unpushed-work check in the sandbox. A refusal exits 1 and prints one line per piece of work, `<repo>: <reason>`:
   - `dirty tree`, `stash`, `detached HEAD not on a remote branch`, `git status failed`
-  - `branch <branch> has no upstream`, `branch <branch> is ahead of <upstream>`,
-    `branch <branch> has a gone upstream <upstream>`
+  - `branch <branch> has commits on no remote branch`, `branch <branch> could not be checked`
 
   Then the work gets pushed in that task's session, and the owner runs `rm` again. `sbx-task rm --force` skips the
   check and the work is lost: name it only after the owner says the work may go, and the owner runs it in their
