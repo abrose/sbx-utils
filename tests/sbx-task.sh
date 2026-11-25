@@ -33,7 +33,7 @@ setup() {
   export SBX_STACK_STATE=$tmp/state SBX_PROJECTS=$tmp/projects STUB_LOG=$tmp/stub.log STUB_SANDBOXES=$tmp/sandboxes
   export STUB_TEMPLATES=$tmp/templates.json STUB_CWD_LOG=$tmp/cwd.log
   export PATH=$root/tests/stub:$orig_path
-  unset STUB_EXEC_OUT STUB_EXEC_RC STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC STUB_WHICH_RC
+  unset STUB_EXEC_OUT STUB_EXEC_RC STUB_EXEC_DIR STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC STUB_WHICH_RC
   : >"$STUB_LOG"
   : >"$STUB_SANDBOXES"
   : >"$STUB_CWD_LOG"
@@ -59,6 +59,41 @@ args:
   port0: {required: true}
   port2: {required: true}
 EOF
+  hub_project
+}
+
+# hub_project: the project "hub" (a kits entry of sbx-kit-repos with a map of alpha and beta, the default set alpha)
+# and its hub at $hub, a repo with one commit.
+hub_project() {
+  hub=$tmp/hub
+  hub_file=$SBX_PROJECTS/hub/sbxenv.yaml
+  git_q init "$hub"
+  printf 'context\n' >"$hub/CLAUDE.md"
+  git_q -C "$hub" add .
+  git_q -C "$hub" commit -m init
+  mkdir -p "$SBX_PROJECTS/hub"
+  printf 'check\n' >"$SBX_PROJECTS/hub/.sbx-instance"
+  cat >"$hub_file" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  base: {default: ""}
+  repos: {default: "alpha"}
+  portBase: {required: true}
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=abc
+    args:
+      map: "alpha=https://github.com/quillmart/alpha.git,beta=https://github.com/quillmart/beta.git"
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+  TASK_BASE: ${{ env.args.base }}
+  TASK_REPOS: ${{ env.args.repos }}
+EOF
+  printf 'workspace:\n  path: %s\n  clone: true\n' "$hub" >>"$hub_file"
 }
 
 test_new_calls_sbx_env() {
@@ -1176,6 +1211,210 @@ test_rm_shared_unchanged() {
   assert_eq "clone-repo: branch main has commits on no remote branch" "$out"
   grep -q 'sh clone$' "$STUB_LOG" && fail "shared mode passed the clone argument"
   assert_log_lacks "^env rm"
+}
+
+# The exec line of the status read of task t1 in the stub log ($HOME expands in the VM).
+# shellcheck disable=SC2016
+status_read='exec t1 sh -c cat "$HOME/.sbx-repos/status"'
+
+# exec_answers <answer>...: the next exec calls of the stub answer these, in order; later calls answer STUB_EXEC_OUT.
+exec_answers() {
+  local n=0 a
+  export STUB_EXEC_DIR=$tmp/exec
+  rm -rf "$STUB_EXEC_DIR"
+  mkdir -p "$STUB_EXEC_DIR"
+  for a in "$@"; do
+    n=$((n + 1))
+    printf '%s\n' "$a" >"$STUB_EXEC_DIR/$n"
+  done
+}
+
+# record_of <task>: prints "<REPOS>|<BASE>" from the task record.
+record_of() (
+  # shellcheck disable=SC1090
+  . "$SBX_STACK_STATE/tasks/$1.env"
+  echo "$REPOS|$BASE"
+)
+
+# refused_new <part of the refusal> <new args...>: new exits 1 before any create and leaves no state.
+refused_new() {
+  local want=$1 rc=0 err
+  shift
+  err=$("$sbx_task" new "$@" 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"$want"*) ;; *) fail "stderr: $err" ;; esac
+  assert_log_lacks "^env create"
+  no_state
+}
+
+test_hub_new_passes_repos_and_base() {
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes hub t1
+  assert_log_has "env create $(targs t1) --env-arg repos=alpha --env-arg base= --force $hub_file"
+  "$sbx_task" new --repos alpha,beta --base dev --yes hub t2 feature/x
+  assert_log_has "env create $(targs t2 feature/x 30010) --env-arg repos=alpha,beta --env-arg base=dev --force $hub_file"
+  assert_eq "alpha|" "$(record_of t1)"
+  assert_eq "alpha,beta|dev" "$(record_of t2)"
+}
+
+test_hub_new_empty_set() {
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes --repos "" hub t1
+  assert_log_has "env create $(targs t1) --env-arg repos= --env-arg base= --force $hub_file"
+}
+
+test_hub_new_refuses_unknown_repo() {
+  refused_new "no repo gamma in the map" --yes --repos alpha,gamma hub t1
+}
+
+test_hub_new_refuses_dirty_hub() {
+  touch "$hub/x"
+  refused_new "has files that git does not track" --yes hub t1
+}
+
+test_hub_options_refused_without_hub() {
+  refused_new "--repos and --base are for hub projects" --yes --repos alpha demo t1
+  refused_new "--repos and --base are for hub projects" --base dev demo t1
+}
+
+test_hub_new_refuses_bad_base() {
+  refused_new "bad base: '-x'" --yes --base -x hub t1
+  refused_new "bad base: 'a b'" --yes --base 'a b' hub t1
+  yq -i '.args.base.default = "a b"' "$hub_file"
+  refused_new "bad base: 'a b'" --yes hub t1
+}
+
+test_hub_new_option_without_value() {
+  local rc=0
+  "$sbx_task" new --yes --base 2>/dev/null || rc=$?
+  assert_eq 2 "$rc"
+  rc=0
+  "$sbx_task" new --repos 2>/dev/null || rc=$?
+  assert_eq 2 "$rc"
+  assert_log_lacks "^env create"
+}
+
+test_hub_project_without_args_refused() {
+  local rc=0 err
+  yq -i 'del(.args.base)' "$hub_file"
+  err=$("$sbx_task" new --yes hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *'  base: {default: ""}'*) ;; *) fail "stderr: $err" ;; esac
+  case $err in *'  repos: {default: "<repo>,<repo>"}'*) ;; *) fail "stderr: $err" ;; esac
+  assert_log_lacks "^env create"
+  no_state
+}
+
+test_hub_project_must_be_isolated() {
+  yq -i '.workspace.clone = false' "$hub_file"
+  refused_new "workspace: {path: <hub>, clone: true}" --yes hub t1
+}
+
+test_hub_new_refuses_bad_map() {
+  yq -i '.kits[1].args.map = "alpha=file:///srv/alpha.git"' "$hub_file"
+  refused_new "is not https://<host>/<path>" --yes hub t1
+}
+
+test_hub_new_reads_status() {
+  local rc=0 out
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes hub t1
+  assert_log_has "$status_read"
+  export STUB_EXEC_OUT=$'failed\nalpha: clone: repository not found'
+  out=$("$sbx_task" new --yes hub t2 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in *"alpha: clone: repository not found"*) ;; *) fail "output: $out" ;; esac
+  case $out in *"sbx-task run t2"*) ;; *) fail "output: $out" ;; esac
+  assert_eq "t1 hub t1 30000 alpha
+t2 hub t2 30010 alpha" "$("$sbx_task" ls)"
+}
+
+test_hub_new_status_unreadable() {
+  local rc=0 out
+  export STUB_EXEC_RC=125
+  out=$("$sbx_task" new --yes hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in *"cannot read the status of the repos of t1 (sbx exec exit 125)"*) ;; *) fail "output: $out" ;; esac
+  case $out in *"sbx-task run t1"*) ;; *) fail "output: $out" ;; esac
+  assert_eq "t1 hub t1 30000 alpha" "$("$sbx_task" ls)"
+}
+
+test_hub_new_status_filtered_and_capped() {
+  local rc=0 out
+  STUB_EXEC_OUT=$'failed\n\033[31malpha: clone: x'$'\n'"$(seq 1 80)"
+  export STUB_EXEC_OUT
+  out=$("$sbx_task" new --yes hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in *$'\033'*) fail "output holds an ESC byte" ;; esac
+  case $out in *"alpha: clone: x"*) ;; *) fail "output: $out" ;; esac
+  grep -qx 48 <<<"$out" || fail "line 48 of the status is missing"
+  ! grep -qx 49 <<<"$out" || fail "status line 51 printed"
+}
+
+test_run_restarts_once_on_failed_status() {
+  local rc=0 out
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes hub t1
+  : >"$STUB_LOG"
+  exec_answers failed failed
+  out=$("$sbx_task" run t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in *"sbx-task run t1"*) ;; *) fail "output: $out" ;; esac
+  assert_eq "$status_read
+stop t1
+$status_read" "$(cat "$STUB_LOG")"
+  : >"$STUB_LOG"
+  exec_answers failed ok
+  "$sbx_task" run t1
+  assert_eq "$status_read
+stop t1
+$status_read
+env run $(targs t1) --env-arg repos=alpha --env-arg base= $hub_file" "$(cat "$STUB_LOG")"
+}
+
+test_run_ok_status_does_not_restart() {
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes hub t1
+  : >"$STUB_LOG"
+  "$sbx_task" run t1
+  assert_eq "$status_read
+env run $(targs t1) --env-arg repos=alpha --env-arg base= $hub_file" "$(cat "$STUB_LOG")"
+}
+
+test_run_checks_the_hub_again() {
+  local rc=0 err
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes hub t1
+  : >"$STUB_LOG"
+  touch "$hub/x"
+  err=$("$sbx_task" run t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"has files that git does not track"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+}
+
+test_template_passes_empty_repo_set() {
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" template --yes hub >/dev/null
+  assert_log_has "env create $(targs hub-tpl) --env-arg repos= --env-arg base= --force $hub_file"
+}
+
+test_ls_shows_repos() {
+  export STUB_EXEC_OUT=ok
+  "$sbx_task" new --yes --repos alpha,beta hub t1
+  "$sbx_task" new --yes demo t2
+  assert_eq "t1 hub t1 30000 alpha,beta
+t2 demo t2 30010" "$("$sbx_task" ls)"
+}
+
+test_old_record_without_repos() {
+  local rec=$SBX_STACK_STATE/tasks/t1.env
+  "$sbx_task" new --yes demo t1
+  grep -v -e '^REPOS=' -e '^BASE=' "$rec" >"$rec.tmp"
+  mv "$rec.tmp" "$rec"
+  assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
+  "$sbx_task" run t1
+  assert_log_has "env run $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
 out=$(mktemp)

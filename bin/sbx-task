@@ -4,6 +4,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
 . "$here/../lib/paths.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/hub.sh
+. "$here/../lib/hub.sh"
 state=$(stack_state)
 projects=${SBX_PROJECTS:-$HOME/.sbx-projects}
 # sbx runs in the project folder, so the paths of the project files must not depend on the working folder.
@@ -23,13 +25,15 @@ name_re='^[a-z0-9][a-z0-9-]{0,40}$'
 
 usage() {
   cat >&2 <<'EOF'
-usage: sbx-task new [--yes] <project> <task> [branch]
+usage: sbx-task new [--yes] [--repos <repo>[,<repo>...]] [--base <ref>] <project> <task> [branch]
        sbx-task run <task>
        sbx-task ls
        sbx-task rm [--force] [--yes] <task>
        sbx-task template [--yes] <project>
 
 --yes    pass --force to sbx env: only for project files without secrets, host commands or sbx-kit-github
+--repos  hub projects: the repos of the task (default: args.repos.default of the project file; "" for none)
+--base   hub projects: the ref that a new task branch starts from (default: the default branch of origin)
 --force  rm without the unpushed-work check
 
 template saves a fresh task of <project> as the template sbx-stack-<project>:latest;
@@ -74,6 +78,8 @@ load() {
   INSTANCE=
   MODE=
   REPO=
+  REPOS=
+  BASE=
   # shellcheck disable=SC1090
   . "$tasks/$1.env"
   task=$1
@@ -96,6 +102,13 @@ env_args() {
       args+=(--env-arg "port$n=$((PORT_BASE + n))")
     fi
   done
+  # A hub project declares repos and base (hub_checks refuses it otherwise); the record holds the values of the task.
+  if grep -qx repos <<<"$declared"; then
+    args+=(--env-arg "repos=$REPOS")
+  fi
+  if grep -qx base <<<"$declared"; then
+    args+=(--env-arg "base=$BASE")
+  fi
   files=("$file")
   [ -z "${OVERLAY:-}" ] || files+=("$OVERLAY")
 }
@@ -234,12 +247,77 @@ resolve_workspace() {
   echo "$abs"
 }
 
-cmd_new() {
-  local yes=0 project branch file sbx_force=()
-  if [ "${1:-}" = --yes ]; then
-    yes=1
-    shift
+# hub_of <project file>: sets hub to 1 and map to its repo map when a kits entry names sbx-kit-repos, else hub to 0.
+hub_of() {
+  local rc=0
+  map=$(hub_map "$1") || rc=$?
+  hub=1
+  [ "$rc" -ne 3 ] || hub=0
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || exit 1
+}
+
+# hub_checks <project file> <hub>: before the create or start of a hub task: the args repos and base, the map, the
+# set in $REPOS, and the hub (the clone-mode workspace; empty when there is none).
+hub_checks() {
+  local declared
+  declared=$(yq -r '.args // {} | keys | .[]' "$1") || die "cannot read project file: $1"
+  if ! grep -qx repos <<<"$declared" || ! grep -qx base <<<"$declared"; then
+    printf '%s\n' "$1 names sbx-kit-repos, so it needs the args repos and base; add under args:" \
+      '  repos: {default: "<repo>,<repo>"}' '  base: {default: ""}' >&2
+    exit 1
   fi
+  [ -n "$2" ] || die "$1 names sbx-kit-repos, so its workspace is the hub in clone mode;" \
+    "write workspace: {path: <hub>, clone: true}"
+  hub_check_map "$map" || exit 1
+  hub_check_set "$map" "$REPOS" || exit 1
+  hub_check "$2" || exit 1
+}
+
+# repos_ready: reads the status file of the sbx-kit-repos hook in the VM. sbx exec starts a stopped sandbox, and waits
+# for the startup commands (F24). Sets status_rc (the exit of sbx exec) and status_text (the file, only tab, newline
+# and printable ASCII, at most 50 lines); status 0 when its first line is ok.
+repos_ready() {
+  local out
+  status_rc=0
+  # $HOME expands in the VM.
+  # shellcheck disable=SC2016
+  out=$(psbx "$PROJECT" exec "$task" sh -c 'cat "$HOME/.sbx-repos/status"' 2>/dev/null) || status_rc=$?
+  status_text=$(LC_ALL=C tr -cd '\011\012\040-\176' <<<"$out" | head -n 50) || true
+  [ "$status_rc" -eq 0 ] && [ "$(head -n 1 <<<"$status_text")" = ok ]
+}
+
+# repos_not_ready <when>: prints the status and stops. The sandbox and the record stay, so the owner can fix the cause
+# and start again.
+repos_not_ready() {
+  local fix="the sandbox stays: fix the cause (a network rule, a token, the map) and run 'sbx-task run $task',"
+  fix+=" whose start runs the hook again"
+  [ "$status_rc" -eq 0 ] ||
+    die "cannot read the status of the repos of $task (sbx exec exit $status_rc)$1; $fix"
+  printf '%s\n' "$status_text" >&2
+  die "the repos of $task are not ready$1 (above: ~/.sbx-repos/status in the VM, the log is ~/.sbx-repos/log); $fix"
+}
+
+cmd_new() {
+  local yes=0 project branch file sbx_force=() repos="" repos_given=0 base="" base_given=0 ws=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) yes=1 ;;
+      --repos | --base)
+        [ $# -ge 2 ] || usage
+        if [ "$1" = --repos ]; then
+          repos=$2
+          repos_given=1
+        else
+          base=$2
+          base_given=1
+        fi
+        shift
+        ;;
+      -*) usage ;;
+      *) break ;;
+    esac
+    shift
+  done
   [ $# -ge 2 ] && [ $# -le 3 ] || usage
   project=$1
   task=$2
@@ -261,6 +339,22 @@ cmd_new() {
   [ "$yes" -eq 0 ] || guard_yes "$file"
   [ ! -e "$tasks/$task.env" ] || die "task exists: $task"
   ! has_sandbox "$task" || die "sandbox exists: $task (not a task of sbx-task); pick another name"
+  hub_of "$file"
+  REPOS=
+  BASE=
+  if [ "$hub" -eq 0 ]; then
+    [ "$repos_given" -eq 0 ] && [ "$base_given" -eq 0 ] ||
+      die "--repos and --base are for hub projects, and $file names no sbx-kit-repos"
+  else
+    [ "$repos_given" -eq 1 ] || repos=$(yq -r '.args.repos.default // ""' "$file")
+    [ "$base_given" -eq 1 ] || base=$(yq -r '.args.base.default // ""' "$file")
+    REPOS=$repos
+    BASE=$base
+    [ -z "$BASE" ] || { [[ $BASE =~ ^[A-Za-z0-9._/-]+$ ]] && [[ $BASE != -* ]]; } ||
+      die "bad base: '$BASE' (letters, digits, '.', '_', '/' and '-', not starting with '-')"
+    [ "$ws_mode" != clone ] || ws=$workspace
+    hub_checks "$file" "$ws"
+  fi
   mkdir -p "$tasks" "$ports"
   (set -C && : >"$tasks/$task.env") 2>/dev/null || die "task exists: $task"
   PORT_BASE=
@@ -276,8 +370,9 @@ cmd_new() {
   [ "$yes" -eq 0 ] || [ -z "$OVERLAY" ] || guard_yes "$OVERLAY"
   # rm uses the recorded mode and repo, not the project file of that time: a file changed to clone: true later must not
   # make rm fetch from a repo whose config the VM of a shared task could write.
-  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\nMODE=%q\nREPO=%q\n' \
-    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" "$ws_mode" "$workspace" >"$tasks/$task.env"
+  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\nMODE=%q\nREPO=%q\nREPOS=%q\nBASE=%q\n' \
+    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" "$ws_mode" "$workspace" "$REPOS" "$BASE" \
+    >"$tasks/$task.env"
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
   if ! psbx "$PROJECT" env create "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}"; then
@@ -286,11 +381,27 @@ cmd_new() {
   fi
   trap - EXIT INT TERM
   [ -z "$OVERLAY" ] || warn_old_base
+  [ "$hub" -eq 0 ] || repos_ready || repos_not_ready ""
 }
 
+# A hub task: the hub checks again, then the status of the hook. A status that is not ok gets one restart (its start
+# runs the hook again), then run stops: it never attaches to a workspace whose repos are not ready.
 cmd_run() {
+  local file
   [ $# -eq 1 ] || usage
   load "$1"
+  file=$(project_file "$PROJECT")
+  hub_of "$file"
+  if [ "$hub" -eq 1 ]; then
+    [ "$MODE" = clone ] && [ -n "$REPO" ] ||
+      die "$file names sbx-kit-repos, but the record of $task names no clone-mode hub;" \
+        "remove the task (sbx-task rm $task) and create it again"
+    hub_checks "$file" "$REPO"
+    if ! repos_ready; then
+      psbx "$PROJECT" stop "$task" || die "cannot stop $task (sbx stop failed); run 'sbx-task run $task' again"
+      repos_ready || repos_not_ready " after a restart"
+    fi
+  fi
   env_args
   cd "$(project_dir "$PROJECT")"
   exec sbx env run "${args[@]}" "${files[@]}"
@@ -302,9 +413,10 @@ cmd_ls() {
   for f in "$tasks"/*.env; do
     [ -e "$f" ] || continue
     (
+      REPOS=
       # shellcheck disable=SC1090
       . "$f"
-      echo "$(basename "$f" .env) $PROJECT $BRANCH $PORT_BASE"
+      echo "$(basename "$f" .env) $PROJECT $BRANCH $PORT_BASE${REPOS:+ $REPOS}"
     )
   done
 }
@@ -395,7 +507,7 @@ saved_work() {
 
 # The kit install hooks finish before `sbx env create` returns, so the task is ready to save when cmd_new returns.
 cmd_template() {
-  local yes=() project tag base rc=0
+  local yes=() project tag base rc=0 empty_set=()
   if [ "${1:-}" = --yes ]; then
     yes=(--yes)
     shift
@@ -405,7 +517,11 @@ cmd_template() {
   [[ $project-tpl =~ $name_re ]] || die "bad project name for a template: $project"
   tag=sbx-stack-$project:latest
   no_overlay=1
-  cmd_new ${yes[@]+"${yes[@]}"} "$project" "$project-tpl"
+  # The template of a hub project holds no clone: its tasks clone their own set on their own branch.
+  if [ -f "$(project_file "$project")" ] && hub_map "$(project_file "$project")" >/dev/null 2>&1; then
+    empty_set=(--repos "")
+  fi
+  cmd_new ${yes[@]+"${yes[@]}"} ${empty_set[@]+"${empty_set[@]}"} "$project" "$project-tpl"
   psbx "$project" stop "$task" && psbx "$project" template save "$task" "$tag" || rc=$?
   if [ "$rc" -eq 0 ]; then
     base=$(base_of "$project") || rc=$?

@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source-path=SCRIPTDIR source=../lib/hub.sh
+. "$root/lib/hub.sh"
+
+fail() {
+  printf '  %s\n' "$*" >&2
+  return 1
+}
+
+assert_eq() {
+  [ "$1" = "$2" ] || fail "expected [$1], got [$2]"
+}
+
+# assert_has <text> <part>
+assert_has() {
+  case $1 in *"$2"*) ;; *) fail "expected [$2] in [$1]" ;; esac
+}
+
+git_q() {
+  git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main "$@" >/dev/null 2>&1
+}
+
+# fake_token: a GitHub token shape with a random body, built at run time, so no file of the repo holds a secret.
+fake_token() {
+  local body
+  body=$(head -c 2000 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-36)
+  printf '%s_%s' ghp "$body"
+}
+
+setup() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+}
+
+# project <yaml>: writes the project file $tmp/p.yaml.
+project() {
+  printf '%s\n' "$1" >"$tmp/p.yaml"
+}
+
+# hub_repo: a hub at $tmp/hub with one commit.
+hub_repo() {
+  hub=$tmp/hub
+  git_q init "$hub"
+  printf 'context\n' >"$hub/CLAUDE.md"
+  git_q -C "$hub" add .
+  git_q -C "$hub" commit -m init
+}
+
+# refused <expected part> <command...>: the command returns 1 and its stderr holds the part.
+refused() {
+  local want=$1 rc=0 err
+  shift
+  err=$("$@" 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_has "$err" "$want"
+}
+
+test_map_found_and_absent() {
+  local rc
+  project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest
+  - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=abc\n    args:\n      map: "alpha=https://h/a.git"'
+  assert_eq "alpha=https://h/a.git" "$(hub_map "$tmp/p.yaml")"
+  project $'kits:\n  - ../sbx-kit-repos'
+  assert_eq "" "$(hub_map "$tmp/p.yaml")"
+  project $'kits:\n  - source: ../sbx-kit-repos'
+  assert_eq "" "$(hub_map "$tmp/p.yaml")"
+  for body in $'kits:\n  - docker.io/docker/sbx-kit-claude:latest' 'agent: sbx-kit-claude'; do
+    project "$body"
+    rc=0
+    hub_map "$tmp/p.yaml" >/dev/null || rc=$?
+    assert_eq 3 "$rc"
+  done
+  project $'kits:\n  - source: ../sbx-kit-repos\n    args: {map: 12}'
+  refused "write the map as a plain string" hub_map "$tmp/p.yaml"
+  project $'kits:\n  - ../sbx-kit-repos\n  - source: ../sbx-kit-repos'
+  refused "2 kits entries name sbx-kit-repos" hub_map "$tmp/p.yaml"
+  printf 'kits: [unclosed\n' >"$tmp/p.yaml"
+  refused "cannot read project file" hub_map "$tmp/p.yaml"
+}
+
+test_map_urls() {
+  local m entry want
+  for m in "" \
+    "sample-node=https://github.com/quillmart/sample-node.git" \
+    "a=https://git.example.com:8443/group/sub/a.git" \
+    "a=https://h/a,b=https://h/b" \
+    "a.b_c-1=https://h/a" \
+    "a=ssh://h/g/a.git" \
+    "a=ssh://git@h:22/g/a.git" \
+    "a=git@h:g/a.git"; do
+    hub_check_map "$m" || fail "refused: [$m]"
+  done
+  # Each row: the map, then a part of the refusal.
+  while IFS='|' read -r entry want; do
+    refused "$want" hub_check_map "$entry"
+  done <<'EOF'
+a=https://user:pw@h/a.git|holds a user or password
+a=https://user@h/a.git|holds a user or password
+a=http://h/a.git|is not https://<host>/<path>
+a=git://h/a.git|is not https://<host>/<path>
+a=file:///srv/a.git|is not https://<host>/<path>
+a=/srv/a.git|is not https://<host>/<path>
+a=../a.git|is not https://<host>/<path>
+a=ext::sh|uses a remote helper
+a=git::https://h/a.git|uses a remote helper
+a=https://h|is not https://<host>/<path>
+a=https://-h/a|is not https://<host>/<path>
+a=git@-oProxy:a|is not https://<host>/<path>
+a=ssh://-oProxy/a|is not https://<host>/<path>
+a=https://h/a b|is not https://<host>/<path>
+a=|is not https://<host>/<path>
+a|has no '='
+=https://h/a|bad repo name in the map: ''
+-a=https://h/a|bad repo name in the map: '-a'
+a.git=https://h/a|bad repo name in the map: 'a.git'
+a=https://h/a,|the repo map has an empty entry
+a=https://h/a,a=https://h/b|the repo a appears twice in the map
+EOF
+}
+
+test_map_refusal_hides_the_url() {
+  local err
+  err=$(hub_check_map "a=https://user:s3cr3t@h/a.git" 2>&1) || true
+  case $err in *s3cr3t*) fail "the refusal prints the URL: $err" ;; esac
+}
+
+test_set_unknown_duplicate_bad_name() {
+  local map="alpha=https://h/a,beta=https://h/b" entry want
+  hub_check_set "$map" "" || fail "the empty set is refused"
+  hub_check_set "$map" "alpha" || fail "alpha is refused"
+  hub_check_set "$map" "beta,alpha" || fail "beta,alpha is refused"
+  hub_check_set "" "" || fail "the empty set of an empty map is refused"
+  while IFS='|' read -r entry want; do
+    refused "$want" hub_check_set "$map" "$entry"
+  done <<'EOF'
+gamma|no repo gamma in the map
+alpha,alpha|the repo alpha appears twice in the set
+alpha,|the repo set has an empty entry
+-a|bad repo name in the set: '-a'
+alpha.git|bad repo name in the set: 'alpha.git'
+al pha|bad repo name in the set: 'al pha'
+EOF
+  refused "no repo alpha in the map" hub_check_set "" "alpha"
+}
+
+test_hub_clean_untracked_ignored_stash() {
+  hub_repo
+  hub_check "$hub" || fail "a clean hub is refused"
+  touch "$hub/new-file"
+  refused "has files that git does not track" hub_check "$hub"
+  rm "$hub/new-file"
+  printf '*.log\n' >"$hub/.gitignore"
+  git_q -C "$hub" add .gitignore
+  git_q -C "$hub" commit -m ignore
+  hub_check "$hub" || fail "a hub with a tracked .gitignore is refused"
+  touch "$hub/build.log"
+  refused "has files that git does not track" hub_check "$hub"
+  rm "$hub/build.log"
+  printf 'more\n' >>"$hub/CLAUDE.md"
+  refused "has files that git does not track" hub_check "$hub"
+  git_q -C "$hub" stash push
+  refused "has a stash" hub_check "$hub"
+}
+
+test_hub_not_a_repo_or_inside_one() {
+  mkdir "$tmp/plain"
+  refused "is not a git repo" hub_check "$tmp/plain"
+  refused "is not a git repo" hub_check "$tmp/missing"
+  hub_repo
+  mkdir "$hub/sub"
+  touch "$hub/sub/f"
+  git_q -C "$hub" add sub
+  git_q -C "$hub" commit -m sub
+  refused "is inside the git repo" hub_check "$hub/sub"
+}
+
+test_hub_userinfo_remote() {
+  hub_repo
+  git -C "$hub" remote add origin https://h/hub.git
+  git -C "$hub" remote add mirror ssh://git@h/hub.git
+  hub_check "$hub" || fail "plain remotes are refused"
+  git -C "$hub" remote set-url origin https://user:pw@h/hub.git
+  refused "has a remote URL with a user or password (remote.origin.url)" hub_check "$hub"
+  git -C "$hub" remote set-url origin https://h/hub.git
+  git -C "$hub" remote set-url --push origin https://user@h/hub.git
+  refused "has a remote URL with a user or password (remote.origin.pushurl)" hub_check "$hub"
+  git -C "$hub" config --unset remote.origin.pushurl
+  git -C "$hub" remote set-url mirror ssh://git:pw@h/hub.git
+  refused "has a remote URL with a user or password (remote.mirror.url)" hub_check "$hub"
+}
+
+test_hub_secret_in_history() {
+  local token err
+  hub_repo
+  token=$(fake_token)
+  printf 'token = "%s"\n' "$token" >"$hub/conf.txt"
+  git_q -C "$hub" add conf.txt
+  git_q -C "$hub" commit -m add
+  git_q -C "$hub" rm conf.txt
+  git_q -C "$hub" commit -m del
+  err=$(hub_check "$hub" 2>&1) && fail "a hub with a secret in its history passes"
+  assert_has "$err" "gitleaks finds a secret in the hub $hub"
+  assert_has "$err" "conf.txt"
+  case $err in *"$token"*) fail "the refusal prints the secret" ;; esac
+}
+
+test_hub_gitleaksignore_refused() {
+  hub_repo
+  touch "$hub/.gitleaksignore"
+  git_q -C "$hub" add .gitleaksignore
+  git_q -C "$hub" commit -m ignore
+  refused "has a .gitleaksignore" hub_check "$hub"
+}
+
+test_hub_secret_in_stash_ref() {
+  local err
+  hub_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/conf.txt"
+  git_q -C "$hub" stash push -u
+  err=$(hub_check "$hub" 2>&1) && fail "a hub with a stash passes"
+  assert_has "$err" "has a stash"
+  case $err in *gitleaks*) fail "the stash rule did not refuse first: $err" ;; esac
+}
+
+test_hub_empty_repo_ok() {
+  git_q init "$tmp/empty"
+  hub_check "$tmp/empty" || fail "an empty hub is refused"
+}
+
+test_hub_scan_failure_refuses() {
+  hub_repo
+  mkdir "$tmp/bin"
+  printf '#!/bin/sh\nexit 2\n' >"$tmp/bin/gitleaks"
+  chmod +x "$tmp/bin/gitleaks"
+  PATH=$tmp/bin:$PATH refused "gitleaks could not scan the hub" hub_check "$hub"
+}
+
+out=$(mktemp)
+passed=0
+total=0
+for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
+  total=$((total + 1))
+  set +e
+  (
+    set -e
+    setup
+    "$t"
+  ) >"$out" 2>&1
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then
+    passed=$((passed + 1))
+  else
+    echo "FAIL $t"
+    sed 's/^/  /' "$out"
+  fi
+done
+rm -f "$out"
+echo "$passed/$total passed"
+[ "$passed" -eq "$total" ]
