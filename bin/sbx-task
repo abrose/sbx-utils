@@ -102,12 +102,14 @@ env_args() {
       args+=(--env-arg "port$n=$((PORT_BASE + n))")
     fi
   done
-  # A hub project declares repos and base (hub_checks refuses it otherwise); the record holds the values of the task.
-  if grep -qx repos <<<"$declared"; then
-    args+=(--env-arg "repos=$REPOS")
-  fi
-  if grep -qx base <<<"$declared"; then
-    args+=(--env-arg "base=$BASE")
+  # Only a hub project gets repos and base, from the record: in another project these args keep their defaults.
+  if hub_map "$file" >/dev/null 2>&1; then
+    if grep -qx repos <<<"$declared"; then
+      args+=(--env-arg "repos=$REPOS")
+    fi
+    if grep -qx base <<<"$declared"; then
+      args+=(--env-arg "base=$BASE")
+    fi
   fi
   files=("$file")
   [ -z "${OVERLAY:-}" ] || files+=("$OVERLAY")
@@ -256,14 +258,24 @@ hub_of() {
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || exit 1
 }
 
-# hub_checks <project file> <hub>: before the create or start of a hub task: the args repos and base, the map, the
-# set in $REPOS, and the hub (the clone-mode workspace; empty when there is none).
+# hub_checks <project file> <hub>: before the create or start of a hub task: the args repos and base, the env lines
+# that hand the task to the hook, the map, the set in $REPOS, and the hub (the clone-mode workspace; empty when there is
+# none).
 hub_checks() {
-  local declared
+  local declared env_keys k missing=()
   declared=$(yq -r '.args // {} | keys | .[]' "$1") || die "cannot read project file: $1"
   if ! grep -qx repos <<<"$declared" || ! grep -qx base <<<"$declared"; then
     printf '%s\n' "$1 names sbx-kit-repos, so it needs the args repos and base; add under args:" \
       '  repos: {default: "<repo>,<repo>"}' '  base: {default: ""}' >&2
+    exit 1
+  fi
+  # Without these lines the hook gets an empty set and reports ok.
+  env_keys=$(yq -r '.env // {} | keys | .[]' "$1") || die "cannot read the env of project file: $1"
+  for k in 'TASK task' 'TASK_BRANCH branch' 'TASK_BASE base' 'TASK_REPOS repos'; do
+    grep -qx "${k% *}" <<<"$env_keys" || missing+=("  ${k% *}: \${{ env.args.${k#* } }}")
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    printf '%s\n' "$1 names sbx-kit-repos, so its env hands the task to the hook; add under env:" "${missing[@]}" >&2
     exit 1
   fi
   [ -n "$2" ] || die "$1 names sbx-kit-repos, so its workspace is the hub in clone mode;" \
@@ -286,15 +298,22 @@ repos_ready() {
   [ "$status_rc" -eq 0 ] && [ "$(head -n 1 <<<"$status_text")" = ok ]
 }
 
+# repos_report: after repos_ready failed: prints the status lines, or that the status could not be read.
+repos_report() {
+  if [ "$status_rc" -ne 0 ]; then
+    echo "cannot read the status of the repos of $task (sbx exec exit $status_rc)" >&2
+  else
+    printf '%s\n' "$status_text" >&2
+  fi
+}
+
 # repos_not_ready <when>: prints the status and stops. The sandbox and the record stay, so the owner can fix the cause
 # and start again.
 repos_not_ready() {
-  local fix="the sandbox stays: fix the cause (a network rule, a token, the map) and run 'sbx-task run $task',"
-  fix+=" whose start runs the hook again"
-  [ "$status_rc" -eq 0 ] ||
-    die "cannot read the status of the repos of $task (sbx exec exit $status_rc)$1; $fix"
-  printf '%s\n' "$status_text" >&2
-  die "the repos of $task are not ready$1 (above: ~/.sbx-repos/status in the VM, the log is ~/.sbx-repos/log); $fix"
+  repos_report
+  die "the repos of $task are not ready$1 (the status is ~/.sbx-repos/status in the VM, the log ~/.sbx-repos/log);" \
+    "the sandbox stays: fix the cause (a network rule, a token, the map) and run 'sbx-task run $task'," \
+    "whose start runs the hook again"
 }
 
 cmd_new() {
@@ -381,7 +400,8 @@ cmd_new() {
   fi
   trap - EXIT INT TERM
   [ -z "$OVERLAY" ] || warn_old_base
-  [ "$hub" -eq 0 ] || repos_ready || repos_not_ready ""
+  # template reads the status itself, so that a failure ends in its cleanup.
+  [ "$hub" -eq 0 ] || [ "$no_status" -eq 1 ] || repos_ready || repos_not_ready ""
 }
 
 # A hub task: the hub checks again, then the status of the hook. A status that is not ok gets one restart (its start
@@ -521,8 +541,15 @@ cmd_template() {
   if [ -f "$(project_file "$project")" ] && hub_map "$(project_file "$project")" >/dev/null 2>&1; then
     empty_set=(--repos "")
   fi
+  no_status=1
   cmd_new ${yes[@]+"${yes[@]}"} ${empty_set[@]+"${empty_set[@]}"} "$project" "$project-tpl"
-  psbx "$project" stop "$task" && psbx "$project" template save "$task" "$tag" || rc=$?
+  if [ "$hub" -eq 1 ] && ! repos_ready; then
+    repos_report
+    rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    psbx "$project" stop "$task" && psbx "$project" template save "$task" "$tag" || rc=$?
+  fi
   if [ "$rc" -eq 0 ]; then
     base=$(base_of "$project") || rc=$?
   fi
@@ -537,6 +564,7 @@ cmd_template() {
 }
 
 no_overlay=0
+no_status=0
 [ $# -ge 1 ] || usage
 cmd=$1
 shift

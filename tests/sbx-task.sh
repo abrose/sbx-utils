@@ -1399,6 +1399,39 @@ test_template_passes_empty_repo_set() {
   assert_log_has "env create $(targs hub-tpl) --env-arg repos= --env-arg base= --force $hub_file"
 }
 
+test_template_failed_status_cleans_up() {
+  local rc=0 out
+  export STUB_EXEC_OUT=$'failed\n?: name: x'
+  out=$("$sbx_task" template --yes hub 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $out in *"?: name: x"*) ;; *) fail "output: $out" ;; esac
+  case $out in *"template for hub failed"*) ;; *) fail "output: $out" ;; esac
+  case $out in *"sbx-task run"*) fail "output advises run: $out" ;; esac
+  assert_log_lacks "^template save"
+  assert_log_has "env rm $(targs hub-tpl) --env-arg repos= --env-arg base= --force $hub_file"
+  no_state
+  [ ! -e "$SBX_STACK_STATE/templates/hub.yaml" ] || fail "overlay written"
+}
+
+test_non_hub_base_and_repos_args_untouched() {
+  yq -i '.args.base = {"default": "main"} | .args.repos = {"default": "x"}' "$SBX_PROJECTS/demo/sbxenv.yaml"
+  "$sbx_task" new --yes demo t1
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+# shellcheck disable=SC2016
+test_hub_project_without_env_refused() {
+  local rc=0 err
+  yq -i 'del(.env.TASK_BASE) | del(.env.TASK)' "$hub_file"
+  err=$("$sbx_task" new --yes hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *'  TASK_BASE: ${{ env.args.base }}'*) ;; *) fail "stderr: $err" ;; esac
+  case $err in *'  TASK: ${{ env.args.task }}'*) ;; *) fail "stderr: $err" ;; esac
+  case $err in *'TASK_REPOS'*) fail "stderr names a key that is there: $err" ;; esac
+  assert_log_lacks "^env create"
+  no_state
+}
+
 test_ls_shows_repos() {
   export STUB_EXEC_OUT=ok
   "$sbx_task" new --yes --repos alpha,beta hub t1

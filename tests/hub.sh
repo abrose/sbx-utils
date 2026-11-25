@@ -165,6 +165,95 @@ test_hub_clean_untracked_ignored_stash() {
   refused "has a stash" hub_check "$hub"
 }
 
+test_hub_untracked_hidden_by_config() {
+  hub_repo
+  git -C "$hub" config status.showUntrackedFiles no
+  git -C "$hub" config core.untrackedCache true
+  touch "$hub/.env"
+  refused "has files that git does not track" hub_check "$hub"
+}
+
+test_hub_index_bits_refused() {
+  local err
+  hub_repo
+  git -C "$hub" update-index --assume-unchanged CLAUDE.md
+  err=$(hub_check "$hub" 2>&1) && fail "a hub with an assume-unchanged file passes"
+  assert_has "$err" "has files with the assume-unchanged or skip-worktree bit"
+  assert_has "$err" "  CLAUDE.md"
+  git -C "$hub" update-index --no-assume-unchanged CLAUDE.md
+  git -C "$hub" update-index --skip-worktree CLAUDE.md
+  printf 'more\n' >>"$hub/CLAUDE.md"
+  refused "has files with the assume-unchanged or skip-worktree bit" hub_check "$hub"
+}
+
+test_hub_config_credentials() {
+  local key val want
+  hub_repo
+  git -C "$hub" config credential.helper osxkeychain
+  git -C "$hub" config credential.https://h.username bob
+  git -C "$hub" config url.https://h/.insteadOf git@h:
+  hub_check "$hub" || fail "a plain config is refused"
+  # Each row: the key, its value, then a part of the refusal.
+  while IFS='|' read -r key val want; do
+    git -C "$hub" config "$key" "$val"
+    refused "$want" hub_check "$hub"
+    git -C "$hub" config --unset-all "$key"
+  done <<'EOF'
+http.extraHeader|Authorization: Bearer x|has an http extraHeader in .git/config (http.extraheader)
+http.https://h/.extraHeader|Authorization: Bearer x|has an http extraHeader in .git/config (http.https://h/.extraheader)
+url.https://user:pw@h/.insteadOf|https://h/|has a URL rewrite with a user or password in .git/config (url.*.insteadof)
+url.https://h2/.pushInsteadOf|https://user@h/|has a URL rewrite with a user or password in .git/config
+credential.helper|store|has a store credential helper in .git/config (credential.helper)
+credential.https://h.helper|store --file /srv/creds|has a store credential helper in .git/config
+credential.helper|!f() { echo password=x; }; f|has an inline credential helper in .git/config
+credential.https://user:pw@h.helper|osxkeychain|has a credential URL with a user or password in .git/config
+include.path|/srv/other.gitconfig|has an include of another config file in .git/config (include.path)
+includeIf.gitdir:/srv/.path|/srv/other.gitconfig|has an include of another config file in .git/config
+EOF
+  git -C "$hub" config credential.https://h.username "$(fake_token)"
+  refused "gitleaks finds a secret in the .git/config of the hub" hub_check "$hub"
+}
+
+test_hub_config_refusal_hides_userinfo() {
+  local err
+  hub_repo
+  git -C "$hub" config url.https://user:s3cr3t@h/.insteadOf https://h/
+  err=$(hub_check "$hub" 2>&1) || true
+  case $err in *s3cr3t*) fail "the refusal prints the userinfo: $err" ;; esac
+}
+
+test_hub_secret_hidden_by_attributes() {
+  hub_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/conf.txt"
+  printf '* -diff\n' >"$hub/.gitattributes"
+  git_q -C "$hub" add .
+  git_q -C "$hub" commit -m add
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+  git_q -C "$hub" rm .gitattributes
+  git_q -C "$hub" commit -m attrs
+  printf '* binary\n' >"$hub/.git/info/attributes"
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+  printf '* diff=hide\n' >"$hub/.git/info/attributes"
+  git -C "$hub" config diff.hide.textconv true
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+}
+
+test_hub_secret_only_in_reflog() {
+  hub_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/conf.txt"
+  git_q -C "$hub" add conf.txt
+  git_q -C "$hub" commit -m add
+  git_q -C "$hub" reset --hard HEAD~1
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+}
+
+test_hub_stash_advice_fresh_hub() {
+  hub_repo
+  printf 'more\n' >>"$hub/CLAUDE.md"
+  git_q -C "$hub" stash push
+  refused "start a fresh hub" hub_check "$hub"
+}
+
 test_hub_not_a_repo_or_inside_one() {
   mkdir "$tmp/plain"
   refused "is not a git repo" hub_check "$tmp/plain"
@@ -183,13 +272,13 @@ test_hub_userinfo_remote() {
   git -C "$hub" remote add mirror ssh://git@h/hub.git
   hub_check "$hub" || fail "plain remotes are refused"
   git -C "$hub" remote set-url origin https://user:pw@h/hub.git
-  refused "has a remote URL with a user or password (remote.origin.url)" hub_check "$hub"
+  refused "has a remote URL with a user or password in .git/config (remote.origin.url)" hub_check "$hub"
   git -C "$hub" remote set-url origin https://h/hub.git
   git -C "$hub" remote set-url --push origin https://user@h/hub.git
-  refused "has a remote URL with a user or password (remote.origin.pushurl)" hub_check "$hub"
+  refused "has a remote URL with a user or password in .git/config (remote.origin.pushurl)" hub_check "$hub"
   git -C "$hub" config --unset remote.origin.pushurl
   git -C "$hub" remote set-url mirror ssh://git:pw@h/hub.git
-  refused "has a remote URL with a user or password (remote.mirror.url)" hub_check "$hub"
+  refused "has a remote URL with a user or password in .git/config (remote.mirror.url)" hub_check "$hub"
 }
 
 test_hub_secret_in_history() {
