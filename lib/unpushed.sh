@@ -30,9 +30,12 @@ check_repo() {
   if ! git -C "$dir" symbolic-ref -q HEAD >/dev/null && [ -z "$(git -C "$dir" branch -r --contains HEAD 2>/dev/null)" ]; then
     echo "$name: detached HEAD not on a remote branch"
   fi
-  git -C "$dir" for-each-ref --format='%(refname:short)' refs/heads |
-    while read -r branch; do
-      if [ -n "$(git -C "$dir" rev-list -n 1 "refs/heads/$branch" --not --remotes 2>/dev/null)" ]; then
+  git -C "$dir" for-each-ref --format='%(refname)' refs/heads |
+    while read -r ref; do
+      branch=${ref#refs/heads/}
+      if ! held=$(git -C "$dir" rev-list -n 1 "$ref" --not --remotes 2>&1); then
+        echo "$name: branch $branch could not be checked"
+      elif [ -n "$held" ]; then
         echo "$name: branch $branch has commits on no remote branch"
       fi
     done
