@@ -146,9 +146,9 @@ below the workspace are read all the same, but the VM can change their files too
 review.
 
 Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
-a usage problem, an unreadable report, project file or project subfolder, no `sbxenv.yaml` in the folder, a link
-that leads to no file, a namespace file that is missing, or a workspace that cannot be read as a plain path (the
-report is not checked against an unknown repo).
+a usage problem, an unreadable report, project file, project subfolder or workspace folder (within two folders of
+the workspace), no `sbxenv.yaml` in the folder, a link that leads to no file, a namespace file that is missing, or a
+workspace that cannot be read as a plain path (the report is not checked against an unknown repo).
 
 ## The skill
 

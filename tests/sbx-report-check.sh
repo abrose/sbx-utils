@@ -579,6 +579,17 @@ test_unreadable_setup_folder_exits_2() {
   assert_eq "" "$out"
 }
 
+test_unreadable_workspace_folder_exits_2() {
+  multi_repo
+  mkdir -p "$tmp/work/repos/locked"
+  nested_repo "$tmp/work/repos/locked"
+  chmod 000 "$tmp/work/repos/locked"
+  run_check 'clean text'
+  chmod 755 "$tmp/work/repos/locked"
+  assert_eq 2 "$rc"
+  assert_eq "" "$out"
+}
+
 test_broker_config_dir() {
   mkdir -p "$tmp/nsdir"
   mv "$HOME/.config/sbx-broker/namespaces/acmens.yaml" "$tmp/nsdir/"

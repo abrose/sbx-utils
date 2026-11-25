@@ -118,12 +118,15 @@ add_workspace() {
     add_namespace "$ws"
   fi
   [ -d "$ws" ] || return 0
+  # In shared mode the VM can write the workspace: a folder it makes unreadable must not hide a repo, so a find error
+  # stops the check.
+  find "$ws" -maxdepth 3 -name .git -prune >"$work/repos" || die "cannot read all folders of the workspace $ws"
   while IFS= read -r g; do
     [ "$g" != "$ws/.git" ] || continue
     rel=${g#"$ws"/}
     rel=${rel%/.git}
     add_repo "$ws/$rel" "$rel"
-  done < <(find "$ws" -maxdepth 3 -name .git -prune 2>/dev/null | sort)
+  done < <(sort "$work/repos")
 }
 
 # add_remotes <repo>: the words of the git remotes of the repo.
