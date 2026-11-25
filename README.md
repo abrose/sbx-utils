@@ -109,10 +109,11 @@ prints a line of the report.
 
 - Strong words are always checked: the project folder name; the workspace folder name; for each workspace repo that
   exists, its folder name, the host and path words of its git remotes, its `.sbx-broker` namespace and the secret
-  names of that namespace file (in `SBX_BROKER_CONFIG_DIR`, default `~/.config/sbx-broker/namespaces`). A workspace
-  folder that is no git work tree holds the repos of a shared-mode project: each repo one or two folders below it
-  counts (as `sbx-task rm` finds them), and so does a `.sbx-broker` in the folder itself. A workspace folder that does
-  not exist adds only its own name.
+  names of that namespace file (in `SBX_BROKER_CONFIG_DIR`, default `~/.config/sbx-broker/namespaces`). The workspace
+  is read as a repo when it has a `.git`; else it adds its name and its own `.sbx-broker`. Every repo one or two
+  folders below it counts too, as `sbx-task rm` finds them: the repos of a shared-mode folder, also when that folder
+  lies inside another work tree, and the repos inside a workspace repo. A workspace folder that does not exist adds
+  only its own name.
 - Weak words come from the project folder: all files at its top level (`sbxenv.yaml`, `.sbx-instance` with the
   instance name, notes) and below `setup/`, but not the reports (`report-*.md`); the task and branch names of the
   project's task records in `$SBX_STACK_STATE/tasks/`; the namespace files; the folders between a shared-mode
@@ -120,7 +121,8 @@ prints a line of the report.
   that git tracks in this clone in `skill/`, `examples/` or this README. So an instance named `check` or the `feature`
   of a branch `feature/ab-1` passes, and a word that is only in a project file there by mistake stays a project word.
 - A link in the project folder is read like the file it leads to. A link that leads to no file (dangling, or to a
-  folder), an unreadable file, or a `.sbx-broker` whose namespace file is missing stops the check with exit 2.
+  folder), an unreadable file or folder there, or a `.sbx-broker` whose namespace file is missing stops the check with
+  exit 2.
 - A whole project word has 3 or more characters. Its parts (split at `.`, `_` and `-`, 4 or more characters) always
   count, even when they are common words: `orders` in `acme-orders` is a project fact. Weak words have 4 or more
   characters. Words in secret paths count only when they are not common words.
@@ -138,13 +140,15 @@ prints a line of the report.
   `<acmeshop>` are found in a project `acme-shop`.
 
 It does not read the code of the repos, command output and logs (`sbx policy log`, hook output, `sbx-broker log`), the
-records of tasks that are gone, or the chat. In shared mode the VM can write the repo's `.git/config` and
-`.sbx-broker`, and so remove words that the check would read there: the check is the last net, not the review.
+records of tasks that are gone, or the chat. In shared mode the VM can write the workspace: a changed `.git/config`
+or `.sbx-broker`, or a `.git` file it empties, removes the words that the check would read from that repo. The repos
+below the workspace are read all the same, but the VM can change their files too: the check is the last net, not the
+review.
 
 Exit codes: 0 and no output when the report is clean; 1 and the found words (lower case, sorted, one per line); 2 for
-a usage problem, an unreadable report or project file, no `sbxenv.yaml` in the folder, a link that leads to no file, a
-namespace file that is missing, or a workspace that cannot be read as a plain path (the report is not checked against
-an unknown repo).
+a usage problem, an unreadable report, project file or project subfolder, no `sbxenv.yaml` in the folder, a link
+that leads to no file, a namespace file that is missing, or a workspace that cannot be read as a plain path (the
+report is not checked against an unknown repo).
 
 ## The skill
 

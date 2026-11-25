@@ -105,18 +105,21 @@ add_repo() {
   add_namespace "$repo"
 }
 
-# add_workspace <folder>: the words of the workspace. A folder that is no git work tree holds the repos of a
-# shared-mode project: it adds its own name and namespace, and the words of each repo 1 or 2 folders below it (as
-# lib/unpushed.sh finds them).
+# add_workspace <folder>: the words of the workspace: the folder itself, read as a repo when it has a .git (a folder or
+# a gitdir file), else its name and namespace; and always each repo 1 or 2 folders below it, as lib/unpushed.sh finds
+# them. So a folder of repos inside another work tree, a repo that holds repos of its own, and a .git that the VM
+# wrote empty all keep the repos below. No git call here walks up from the workspace.
 add_workspace() {
   local ws=$1 g rel
-  if [ ! -d "$ws" ] || [ -e "$ws/.git" ] || git -C "$ws" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [ ! -d "$ws" ] || [ -e "$ws/.git" ]; then
     add_repo "$ws"
-    return 0
+  else
+    add_strong "${ws##*/}"
+    add_namespace "$ws"
   fi
-  add_strong "${ws##*/}"
-  add_namespace "$ws"
+  [ -d "$ws" ] || return 0
   while IFS= read -r g; do
+    [ "$g" != "$ws/.git" ] || continue
     rel=${g#"$ws"/}
     rel=${rel%/.git}
     add_repo "$ws/$rel" "$rel"
@@ -195,16 +198,18 @@ add_tasks "${dir##*/}" "${project##*/}"
 add_weak_file "$file"
 # The files of the project folder at the top level (also .sbx-instance with the instance name, and notes) and below
 # setup/, without the reports, are weak words. A link to a file is read like the file; a link that leads to no file
-# (dangling, or to a folder) stops the check, as other unreadable input does.
+# (dangling, or to a folder) stops the check, as other unreadable input does. The list goes to a file first, so a find
+# error (an unreadable folder) stops the check too.
+{
+  find "$dir" -maxdepth 1 \( -type f -o -type l \) -print0 &&
+    { [ ! -d "$dir/setup" ] || find -H "$dir/setup" \( -type f -o -type l \) -print0; }
+} >"$work/files" || die "cannot read all files of the project folder $dir"
 while IFS= read -r -d '' f; do
   case ${f##*/} in report-*.md) continue ;; esac
   [ "$f" != "$dir/setup" ] || [ ! -d "$f" ] || continue
   [ ! -L "$f" ] || [ -f "$f" ] || die "$f is a link that leads to no file"
   add_weak_file "$f"
-done < <(
-  find "$dir" -maxdepth 1 \( -type f -o -type l \) -print0
-  [ ! -d "$dir/setup" ] || find -H "$dir/setup" \( -type f -o -type l \) -print0
-)
+done <"$work/files"
 
 rc=0
 ws=$(workspace_of "$file") || rc=$?

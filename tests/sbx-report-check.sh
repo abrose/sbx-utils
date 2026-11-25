@@ -531,6 +531,54 @@ test_multi_repo_clean_report() {
   assert_eq "" "$out"
 }
 
+# nested_repo <folder>: a repo svc-alpha in the folder, with a remote of host git.zorbcorp.example and org grpq.
+nested_repo() {
+  git -C "$1" init -q svc-alpha
+  git -C "$1/svc-alpha" remote add origin git@git.zorbcorp.example:grpq/svc-alpha.git
+}
+
+# nested_flagged: the name, the remote host part and the org of the repo of nested_repo are each flagged.
+nested_flagged() {
+  flagged svc-alpha 'The svc-alpha build fails.' || return 1
+  flagged zorbcorp 'The zorbcorp servers are down.' || return 1
+  flagged grpq 'The group grpq owns it.'
+}
+
+test_parent_folder_inside_outer_work_tree() {
+  unset GIT_CEILING_DIRECTORIES
+  git init -q "$tmp/outer"
+  mkdir -p "$tmp/outer/repos"
+  nested_repo "$tmp/outer/repos"
+  printf 'agent: sbx-kit-claude\nworkspace: ../../outer/repos\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  nested_flagged
+}
+
+test_repo_workspace_holds_a_repo() {
+  unset GIT_CEILING_DIRECTORIES
+  mkdir -p "$tmp/work/acme-repo/vendor"
+  nested_repo "$tmp/work/acme-repo/vendor"
+  nested_flagged
+  # the workspace repo itself still counts
+  flagged acme-orders 'It clones acme-orders.'
+}
+
+test_empty_git_file_does_not_hide_repos() {
+  multi_repo
+  : >"$tmp/work/repos/.git"
+  flagged quill-billing 'The quill-billing build fails.'
+  flagged ledgerzap 'The ledgerzap secret is stale.'
+}
+
+test_unreadable_setup_folder_exits_2() {
+  mkdir -p "$tmp/work/acme-shop/setup/locked"
+  printf 'psql -h db.quorvant.example\n' >"$tmp/work/acme-shop/setup/locked/db.sh"
+  chmod 000 "$tmp/work/acme-shop/setup/locked"
+  run_check 'clean text'
+  chmod 755 "$tmp/work/acme-shop/setup/locked"
+  assert_eq 2 "$rc"
+  assert_eq "" "$out"
+}
+
 test_broker_config_dir() {
   mkdir -p "$tmp/nsdir"
   mv "$HOME/.config/sbx-broker/namespaces/acmens.yaml" "$tmp/nsdir/"
