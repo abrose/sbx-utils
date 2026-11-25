@@ -48,6 +48,7 @@ mongodb
 sqlite
 kafka
 rabbitmq
+jdbc
 # frameworks
 spring
 react
