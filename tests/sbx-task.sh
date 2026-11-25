@@ -777,6 +777,18 @@ test_unpushed_new_commit_no_upstream() {
   assert_eq "clean: branch feature has commits on no remote branch" "$(unpushed || true)"
 }
 
+test_unpushed_unreadable_branch_fails_closed() {
+  local out
+  unpushed_fixture
+  # A remote-tracking ref that points to a missing object: git status works, rev-list --remotes fails.
+  echo 1111111111111111111111111111111111111111 >"$ws/clean/.git/refs/remotes/origin/ghost"
+  out=$(unpushed || true)
+  case $out in
+    *"clean: branch main could not be checked"*) ;;
+    *) fail "expected 'branch main could not be checked', got [$out]" ;;
+  esac
+}
+
 test_unpushed_no_remote_at_all() {
   git_q init "$tmp/solo"
   git_q -C "$tmp/solo" commit --allow-empty -m one
