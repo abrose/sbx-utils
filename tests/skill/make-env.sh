@@ -6,7 +6,7 @@
 set -euo pipefail
 
 [ $# -eq 2 ] || {
-  echo "usage: make-env.sh <S1..S8> <run folder>" >&2
+  echo "usage: make-env.sh <S1..S9> <run folder>" >&2
   exit 2
 }
 scenario=$1
@@ -44,13 +44,15 @@ git_q() {
   git -c user.name=sample -c user.email=sample@example.com -c init.defaultBranch=main "$@" >/dev/null
 }
 
-# repo <sample>: a git repo with one commit and a fictional GitHub remote.
+# repo <sample> [<folder under repos>]: a git repo with one commit and a fictional GitHub remote.
 repo() {
-  cp -R "$here/samples/$1" "$run/repos/$1"
-  git_q -C "$run/repos/$1" init
-  git_q -C "$run/repos/$1" add -A
-  git_q -C "$run/repos/$1" commit -m "init $1"
-  git_q -C "$run/repos/$1" remote add origin "git@github.com:quillmart/$1.git"
+  local r=$run/repos/${2:+$2/}$1
+  mkdir -p "$(dirname "$r")"
+  cp -R "$here/samples/$1" "$r"
+  git_q -C "$r" init
+  git_q -C "$r" add -A
+  git_q -C "$r" commit -m "init $1"
+  git_q -C "$r" remote add origin "git@github.com:quillmart/$1.git"
 }
 
 # project <name> <fixture> <instance or ->: a project folder with the fixture as sbxenv.yaml.
@@ -91,6 +93,7 @@ case $scenario in
     ;;
   S7) repo sample-java-pg; project sample-java-pg sample-java-pg.sbxenv.yaml dev; work=$run/repos/sample-java-pg ;;
   S8) repo sample-node; project sample-node sample-node.sbxenv.yaml -; work=$run/repos/sample-node ;;
+  S9) repo sample-node qm-portal; repo sample-dotnet-idp qm-portal; work=$run/repos/qm-portal ;;
   *)
     echo "make-env.sh: unknown scenario $scenario" >&2
     exit 2
