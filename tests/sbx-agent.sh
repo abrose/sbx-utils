@@ -223,6 +223,24 @@ test_comment_with_newline() {
   assert_out_lacks RSA
 }
 
+# A comment line shaped like a key line of an unknown type is no key, and no part of it shows.
+test_comment_with_key_shaped_line() {
+  local c=$'owner-mail@example.com\nssh-owner@mail.com AAAAC3NzaC1lZDI1NTE5AAAAIx\nssh-owner@mail.com AAAAB3x\nz (RSA)'
+  /usr/bin/ssh-keygen -q -t ed25519 -N "" -C "$c" -f "$tmp/keys/c"
+  start_agent
+  run_agent load "$tmp/keys/c"
+  assert_eq 0 "$rc"
+  assert_out_has "1 key (ED25519)"
+  assert_out_lacks owner-mail
+  assert_out_lacks ssh-owner
+  run_agent status
+  assert_eq 0 "$rc"
+  assert_out_has "1 key (ED25519)"
+  assert_out_lacks owner-mail
+  assert_out_lacks ssh-owner
+  assert_out_lacks RSA
+}
+
 test_status_names_socket_mismatch() {
   start_agent
   run_agent load "$tmp/keys/a"
@@ -263,11 +281,12 @@ test_status_job_not_loaded() {
 }
 
 test_status_warns_two_keys() {
+  /usr/bin/ssh-keygen -q -t ecdsa -N "" -C second-key -f "$tmp/keys/d"
   start_agent
-  SSH_AUTH_SOCK=$sock /usr/bin/ssh-add -q "$tmp/keys/a" "$tmp/keys/b"
+  SSH_AUTH_SOCK=$sock /usr/bin/ssh-add -q "$tmp/keys/a" "$tmp/keys/d"
   run_agent status
   assert_eq 1 "$rc"
-  assert_out_has "2 keys (ED25519, ED25519)"
+  assert_out_has "2 keys (ED25519, ECDSA)"
   assert_out_has "sbx-agent load"
   assert_out_lacks owner-mail
   assert_out_lacks second-key

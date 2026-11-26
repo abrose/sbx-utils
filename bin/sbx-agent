@@ -62,22 +62,25 @@ agent_keys() {
 }
 
 # key_summary: reads the lines of ssh-add -L and prints the key count, then the key types ("ED25519, RSA"). The
-# comment ends a line as it is, newlines included, so only a line that starts with a key type and a key blob counts,
-# and only its first field is printed.
+# comment ends a line as it is, newlines included, so only a line that starts with a known key type and a key blob
+# counts, and only the fixed name of its type is printed: never a field of the line. A key of a type outside the list
+# does not count.
 key_summary() {
   awk '
-    /^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.-]+ AAAA[A-Za-z0-9+\/=]+( |$)/ {
-      t = $1
-      cert = sub(/-cert-v01@openssh\.com$/, "", t)
-      if (t == "ssh-ed25519") t = "ED25519"
-      else if (t == "ssh-rsa") t = "RSA"
-      else if (t == "ssh-dss") t = "DSA"
-      else if (t ~ /^ecdsa-sha2-/) t = "ECDSA"
-      else if (t == "sk-ssh-ed25519@openssh.com") t = "ED25519-SK"
-      else if (t ~ /^sk-ecdsa-sha2-/) t = "ECDSA-SK"
-      if (cert) t = t "-CERT"
+    BEGIN {
+      split("ssh-ed25519 ED25519 ssh-rsa RSA ssh-dss DSA ecdsa-sha2-nistp256 ECDSA ecdsa-sha2-nistp384 ECDSA " \
+        "ecdsa-sha2-nistp521 ECDSA sk-ssh-ed25519@openssh.com ED25519-SK " \
+        "sk-ecdsa-sha2-nistp256@openssh.com ECDSA-SK", a, " ")
+      for (i = 1; i in a; i += 2) {
+        name[a[i]] = a[i + 1]
+        t = a[i]
+        sub(/@openssh\.com$/, "", t)
+        name[t "-cert-v01@openssh.com"] = a[i + 1] "-CERT"
+      }
+    }
+    ($1 in name) && $2 ~ /^AAAA[A-Za-z0-9+\/=]+$/ {
       n++
-      s = s (n > 1 ? ", " : "") t
+      s = s (n > 1 ? ", " : "") name[$1]
     }
     END {print n + 0; print s}
   '
