@@ -648,6 +648,25 @@ test_scan_modified_tracked_secret_refused() {
   repo_scan "$repo" || fail "an unchanged tracked file refuses"
 }
 
+test_scan_filtered_tracked_secret_refused() {
+  local err token
+  one_repo
+  token=$(fake_token)
+  printf 'host = "h"\n' >"$repo/conf.txt"
+  printf 'conf.txt filter=mask\n' >"$repo/.gitattributes"
+  git_q -C "$repo" add conf.txt .gitattributes
+  git_q -C "$repo" commit -m conf
+  # A clean filter that shows git the committed content, as git-crypt does for a decrypted file; it also leaves a marker
+  # when it runs.
+  git -C "$repo" config filter.mask.clean "touch $tmp/filter-ran; printf 'host = \"h\"\\n'"
+  printf 'host = "h"\ntoken = "%s"\n' "$token" >"$repo/conf.txt"
+  err=$(repo_scan "$repo" 2>&1) && fail "a filtered tracked file with a secret passes"
+  assert_has "$err" "  conf.txt (github-pat)"
+  assert_has "$err" "(a filter such as git-crypt or LFS can keep a different file on disk than in git)"
+  case $err in *"$token"*) fail "the refusal prints the secret" ;; esac
+  [ ! -e "$tmp/filter-ran" ] || fail "the filter program ran"
+}
+
 test_scan_env_warning_and_cap() {
   local out i
   one_repo

@@ -452,14 +452,23 @@ repo_git() {
   git -C "$repo" -c core.fsmonitor=false -c core.untrackedCache=false --literal-pathspecs "$@"
 }
 
-# repo_committed <repo> <file>: status 0 only when git tracks the file and its work tree content is the one of HEAD:
-# no change in the index or the work tree (no textconv, no external diff), and no assume-unchanged or skip-worktree bit,
-# which would hide a change. Any error or doubt is status 1.
+# repo_committed <repo> <file>: status 0 only when the file is a regular file (not a link), git tracks it with no
+# assume-unchanged or skip-worktree bit (which would hide a change), and the blob of its raw bytes on disk
+# (hash-object --no-filters) equals the blob of HEAD and the blob of the index. Any error or doubt is status 1.
 repo_committed() {
-  local flag
+  local flag disk head_blob index mode blob stage
+  [ -f "$1/$2" ] && [ ! -L "$1/$2" ] || return 1
   flag=$(repo_git "$1" ls-files -v -- "$2" 2>/dev/null | head -n 1 | cut -c1) || return 1
   [ "$flag" = H ] || return 1
-  repo_git "$1" diff --quiet --no-textconv --no-ext-diff HEAD -- "$2" >/dev/null 2>&1
+  # No filter and no diff driver: git diff would run the clean filter of the repo (a program), and a filter such as
+  # git-crypt shows git the committed content while the file on disk holds something else.
+  disk=$(repo_git "$1" hash-object --no-filters -- "$2" 2>/dev/null) || return 1
+  head_blob=$(repo_git "$1" rev-parse --verify -q "HEAD:$2" 2>/dev/null) || return 1
+  index=$(repo_git "$1" ls-files -s -- "$2" 2>/dev/null) || return 1
+  [ "$(wc -l <<<"$index")" -eq 1 ] || return 1
+  read -r mode blob stage _ <<<"$index"
+  case $mode in 100644 | 100755) ;; *) return 1 ;; esac
+  [ "$stage" = 0 ] && [ -n "$disk" ] && [ "$disk" = "$head_blob" ] && [ "$disk" = "$blob" ]
 }
 
 # repo_ignore_check <repo>: gitleaks dir reads a .gitleaksignore at the top of the scanned folder (only there), whatever
@@ -544,7 +553,8 @@ repo_scan() (
       "committed, and the VM can read it:" >&2
     hub_list "${found%$'\n'}"
     echo "remove the secret and rotate it, or move the file out of the repo; for a tracked file with a change, commit," \
-      "stash or revert the change: the VM reads every file of a clone-mode repo" >&2
+      "stash or revert the change (a filter such as git-crypt or LFS can keep a different file on disk than in git):" \
+      "the VM reads every file of a clone-mode repo" >&2
     return 1
   fi
   # --others without --exclude-standard lists the untracked and the ignored files.
