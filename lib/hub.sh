@@ -160,42 +160,55 @@ hub_userinfo() {
   return 0
 }
 
-# hub_config_bad <key> <value>: prints what an entry of the hub's .git/config would hand the VM (a credential, or a
-# config file outside the hub), or nothing for a fine entry. git prints the section and the name in lower case.
+# hub_config_bad <key> <value>: prints what an entry of the hub's .git/config would hand the VM (a credential, a config
+# file outside the hub, or a config file the checks do not read), or nothing for a fine entry. Every value and every
+# subsection (section.<subsection>.name) is checked for a URL with userinfo. git prints the section and the name in
+# lower case.
 hub_config_bad() {
-  local key=$1 val=$2 sub
+  local key=$1 val=$2 sub=""
+  if [[ $key == *.*.* ]]; then
+    sub=${key#*.}
+    sub=${sub%.*}
+  fi
   case $key in
-    remote.*.url | remote.*.pushurl)
-      ! hub_userinfo "$val" || echo "a remote URL with a user or password"
+    http.extraheader | http.*.extraheader)
+      echo "an http extraHeader"
+      return
       ;;
-    url.*.insteadof | url.*.pushinsteadof)
-      sub=${key#url.}
-      sub=${sub%.*}
-      if hub_userinfo "$sub" || hub_userinfo "$val"; then
-        echo "a URL rewrite with a user or password"
-      fi
+    include.path | includeif.*.path)
+      echo "an include of another config file"
+      return
       ;;
-    http.extraheader | http.*.extraheader) echo "an http extraHeader" ;;
-    include.path | includeif.*.path) echo "an include of another config file" ;;
-    credential.*)
-      sub=${key#credential.}
-      sub=${sub%.*}
-      if hub_userinfo "$sub"; then
-        echo "a credential URL with a user or password"
-      elif [[ $key == *.helper ]]; then
-        case $val in
-          '!'*) echo "an inline credential helper" ;;
-          store | 'store '* | *--file*) echo "a store credential helper" ;;
-        esac
-      fi
+    extensions.worktreeconfig)
+      echo "per-worktree config (its config.worktree escapes the checks)"
+      return
       ;;
+    credential.*helper)
+      case $val in
+        '!'*)
+          echo "an inline credential helper"
+          return
+          ;;
+        store | 'store '* | *--file*)
+          echo "a store credential helper"
+          return
+          ;;
+      esac
+      ;;
+  esac
+  hub_userinfo "$sub" || hub_userinfo "$val" || return 0
+  case $key in
+    remote.*) echo "a remote URL with a user or password" ;;
+    url.*) echo "a URL rewrite with a user or password" ;;
+    credential.*) echo "a credential URL with a user or password" ;;
+    *) echo "a URL with a user or password" ;;
   esac
 }
 
-# hub_check <hub path>: the VM reads the whole hub, .git included (F23), so it must hold nothing that git does not track,
-# no stash, no credential in .git/config, and no secret in any commit of any ref or reflog. The checks pin their own
-# git options: no setting or index bit of the hub can hide a file. A .gitleaksignore at its top would hide findings of
-# the scan (gitleaks reads it there), so it is refused.
+# hub_check <hub path>: the VM reads the whole hub, .git included (F23), so it must be a plain repo without a submodule,
+# and hold nothing that git does not track, no stash, no credential in .git/config, and no secret in its files, in .git
+# or in any commit of any ref or reflog. The checks pin their own git options: no setting or index bit of the hub can
+# hide a file. A .gitleaksignore at its top would hide findings of the scan (gitleaks reads it there), so it is refused.
 hub_check() {
   local hub=$1 top out entry key val what shown
   top=$(git -C "$hub" rev-parse --show-toplevel 2>/dev/null) || {
@@ -206,6 +219,22 @@ hub_check() {
     echo "the hub $hub is inside the git repo $top, and the VM would read all of it; make the hub a repo of its own" >&2
     return 1
   }
+  [ -d "$hub/.git" ] && [ ! -L "$hub/.git" ] || {
+    echo "the .git of the hub $hub is not a plain folder (a linked worktree or a separate git dir), so the checks" \
+      "cannot see what the VM reads; make the hub a plain repo (git init)" >&2
+    return 1
+  }
+  # A submodule has a work tree and a history of its own that git status settings can hide and the scan does not read.
+  out=$(git -C "$hub" ls-files -s 2>&1) || {
+    echo "cannot read the index of the hub $hub (git ls-files failed)" >&2
+    return 1
+  }
+  if grep -q '^160000 ' <<<"$out" || [ -e "$hub/.gitmodules" ] || [ -L "$hub/.gitmodules" ] ||
+    [ -e "$hub/.git/modules" ]; then
+    echo "the hub $hub has a submodule (a gitlink, .gitmodules or .git/modules), whose files and history escape the" \
+      "checks; remove it: a hub holds the context files of the task, the repos come from the map" >&2
+    return 1
+  fi
   out=$(git -C "$hub" ls-files -v 2>&1) || {
     echo "cannot read the index of the hub $hub (git ls-files failed)" >&2
     return 1
@@ -239,9 +268,9 @@ hub_check() {
     [[ $entry != *$'\n'* ]] || val=${entry#*$'\n'}
     what=$(hub_config_bad "$key" "$val")
     [ -n "$what" ] || continue
-    # A key with userinfo in its URL part is shown without it.
+    # A subsection can hold a URL with a credential, so a key with one is shown without it.
     shown=$key
-    [[ $key != *@* ]] || shown="${key%%.*}.*.${key##*.}"
+    [[ $key != *.*.* ]] || shown="${key%%.*}.*.${key##*.}"
     echo "the hub $hub has $what in .git/config ($shown), and the VM can read it; remove it (git -C $hub config" \
       "--edit)" >&2
     return 1
@@ -253,28 +282,38 @@ hub_check() {
   hub_scan "$hub"
 }
 
+# The exit of a gitleaks run with findings; any other status but 0 is a failed scan.
+hub_leaks_rc=3
+
 # hub_gitleaks <tmpd> <gitleaks args...>: one pinned gitleaks run: the default rules (<tmpd>/gitleaks.toml), an empty
 # ignore folder of its own, gitleaks:allow comments counted, the temp folder as cwd, GITLEAKS_CONFIG* unset, and the
-# JSON report in <tmpd>/report.json. Status 0 when clean, else a finding or an error.
+# JSON report in <tmpd>/report.json. Status 0 when clean, hub_leaks_rc with findings, else a failed scan. gitleaks git
+# exits 0 when git log fails and only logs the error, so an ERR line in its log is a failed scan too.
 hub_gitleaks() {
-  local tmpd=$1
+  local tmpd=$1 rc=0
   shift
   rm -f "$tmpd/report.json"
   (
     cd "$tmpd" &&
       unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML &&
       exec gitleaks "$@" --config "$tmpd/gitleaks.toml" --gitleaks-ignore-path "$tmpd/ignore" --ignore-gitleaks-allow \
-        --redact --no-banner --exit-code 1 --report-format json --report-path "$tmpd/report.json"
-  ) >"$tmpd/log" 2>&1 </dev/null
+        --redact --no-banner --exit-code "$hub_leaks_rc" --report-format json --report-path "$tmpd/report.json"
+  ) >"$tmpd/log" 2>&1 </dev/null || rc=$?
+  if [ "$rc" -eq 0 ] && grep -q 'ERR' "$tmpd/log"; then
+    rc=2
+  fi
+  return "$rc"
 }
 
 # hub_found <tmpd> <status> <hub> <headline> <advice> <jq line>: after hub_gitleaks: status 0 when the run was clean.
 # Else it prints the headline, each finding as the jq line (never the match) and the advice, or that the scan failed,
-# and returns 1.
+# and returns 1. The jq line gets $hub (the hub path with a slash) and $dot (the folder of the .git copy with a slash).
 hub_found() {
-  local found
+  local found=""
   [ "$2" -ne 0 ] || return 0
-  found=$(jq -r ".[] | $6" "$1/report.json" 2>/dev/null) || found=""
+  if [ "$2" -eq "$hub_leaks_rc" ]; then
+    found=$(jq -r --arg hub "$3/" --arg dot "$1/scan/dotgit/" ".[] | $6" "$1/report.json" 2>/dev/null) || found=""
+  fi
   [ -n "$found" ] || {
     echo "gitleaks could not scan the hub $3 (exit $2); check that 'gitleaks version' works, then try again" >&2
     return 1
@@ -285,31 +324,75 @@ hub_found() {
   return 1
 }
 
-# hub_scan <hub>: two pinned gitleaks runs. One scans a copy of the hub's .git/config (gitleaks git reads commits only),
-# the other every commit of every ref and reflog. The history scan reads each diff as text, without textconv or an
-# external diff, so no attribute or diff driver of the hub can hide a line.
+# hub_history_copy <hub> <copy>: copies the hub's .git (objects and logs included, links kept as links) to <copy> with
+# a minimal config: the format version, bare, the extensions (they define how refs and objects are stored), and no
+# attributes file. No info/attributes either. Then it checks that git reads every object of the copy and sees as many
+# commits as in the hub; a copy that git cannot read would make gitleaks scan nothing and exit 0.
+hub_history_copy() {
+  local hub=$1 copy=$2 version key val n_hub n_copy
+  cp -RP "$hub/.git" "$copy" 2>/dev/null || return 1
+  rm -f "$copy/info/attributes" "$copy/config.worktree"
+  version=$(git -C "$hub" config --local core.repositoryformatversion) || version=0
+  printf '[core]\n\trepositoryformatversion = %s\n\tbare = true\n\tattributesFile = /dev/null\n' "$version" \
+    >"$copy/config"
+  while read -r key val; do
+    [ -z "$key" ] || git config --file "$copy/config" "$key" "$val" || return 1
+  done < <(git -C "$hub" config --local --get-regexp '^extensions\.' 2>/dev/null)
+  git --git-dir="$copy" rev-list --all --reflog --objects >/dev/null 2>&1 || return 1
+  n_hub=$(git -C "$hub" rev-list --all --reflog --count 2>/dev/null) || return 1
+  n_copy=$(git --git-dir="$copy" rev-list --all --reflog --count 2>/dev/null) || return 1
+  [ "$n_hub" = "$n_copy" ]
+}
+
+# hub_scan <hub>: three pinned gitleaks runs, with git's global and system config off.
+# 1. The history: every commit of every ref and reflog, on a copy of .git with a minimal config (hub_history_copy). No
+#    setting of the hub or of the owner (color, attributes, diff drivers) reaches git log, and the log options read
+#    each diff as plain text without color, textconv or an external diff.
+# 2. The files of .git but its objects (config, hooks, info, logs, stray files), as a copy under a neutral name:
+#    gitleaks dir skips any path named .git, also through a link.
+# 3. The work tree: a clean filter can make git status call a file clean while the file holds what the commit lacks.
+# The jq lines use the jq variables $hub and $dot (hub_found passes them with --arg).
+# shellcheck disable=SC2016
 hub_scan() (
-  local hub=$1 tmpd rc=0 gitdir advice
+  local hub=$1 tmpd rc=0 advice e
   command -v gitleaks >/dev/null 2>&1 || {
     echo "gitleaks not found; the hub needs a secret scan: install gitleaks (brew install gitleaks)" >&2
     return 1
   }
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
+    GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_ATTR_SOURCE GIT_EXTERNAL_DIFF
   tmpd=$(mktemp -d)
   trap 'rm -rf "$tmpd"' EXIT
   printf '[extend]\nuseDefault = true\n' >"$tmpd/gitleaks.toml"
-  mkdir "$tmpd/ignore" "$tmpd/conf"
-  gitdir=$(git -C "$hub" rev-parse --absolute-git-dir 2>/dev/null) || {
-    echo "cannot read the hub $hub (git rev-parse failed)" >&2
+  # The .git copy sits one level down, so no .gitleaksignore of .git is at the top of the scanned folder.
+  mkdir -p "$tmpd/ignore" "$tmpd/scan/dotgit"
+  hub_history_copy "$hub" "$tmpd/repo.git" || {
+    echo "gitleaks could not scan the hub $hub: git cannot read a copy of its .git; check it (git -C $hub fsck)" >&2
     return 1
   }
-  [ ! -f "$gitdir/config" ] || cp "$gitdir/config" "$tmpd/conf/git-config"
-  hub_gitleaks "$tmpd" dir "$tmpd/conf" || rc=$?
-  hub_found "$tmpd" "$rc" "$hub" "gitleaks finds a secret in the .git/config of the hub $hub, and the VM can read it:" \
-    "remove it (git -C $hub config --edit), and rotate it" '"  \(.RuleID) on line \(.StartLine)"' || return 1
-  rc=0
-  hub_gitleaks "$tmpd" git "$hub" --log-opts="--all --reflog --text --no-textconv --no-ext-diff" || rc=$?
+  hub_gitleaks "$tmpd" git "$tmpd/repo.git" \
+    --log-opts="--all --reflog --text --no-textconv --no-ext-diff --no-color" || rc=$?
   advice="rotate the secret, and start a fresh hub (git init) without it: a rewrite of the history leaves the old"
   advice+=" objects readable in .git"
   hub_found "$tmpd" "$rc" "$hub" "gitleaks finds a secret in the hub $hub, and the VM can read all of its history:" \
-    "$advice" '"  \(.Commit[0:12]) \(.File) (\(.RuleID))"'
+    "$advice" '"  \(.Commit[0:12]) \(.File) (\(.RuleID))"' || return 1
+  shopt -s dotglob nullglob
+  for e in "$hub/.git"/*; do
+    [ "${e##*/}" = objects ] || cp -RP "$e" "$tmpd/scan/dotgit/" || {
+      echo "cannot copy the .git of the hub $hub for the secret scan" >&2
+      return 1
+    }
+  done
+  rc=0
+  hub_gitleaks "$tmpd" dir "$tmpd/scan" || rc=$?
+  advice="remove it and rotate it (a config value: git -C $hub config --edit); for one that git wrote (logs, refs),"
+  advice+=" start a fresh hub (git init)"
+  hub_found "$tmpd" "$rc" "$hub" "gitleaks finds a secret in the .git folder of the hub $hub, and the VM can read it:" \
+    "$advice" '"  .git/\(.File | ltrimstr($dot)) (\(.RuleID))"' || return 1
+  rc=0
+  hub_gitleaks "$tmpd" dir "$hub" || rc=$?
+  hub_found "$tmpd" "$rc" "$hub" "gitleaks finds a secret in a file of the hub $hub, and the VM can read it:" \
+    "remove the secret and rotate it; if it was ever committed, start a fresh hub (git init)" \
+    '"  \(.File | ltrimstr($hub)) (\(.RuleID))"'
 )

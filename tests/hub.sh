@@ -200,18 +200,25 @@ test_hub_config_credentials() {
     git -C "$hub" config --unset-all "$key"
   done <<'EOF'
 http.extraHeader|Authorization: Bearer x|has an http extraHeader in .git/config (http.extraheader)
-http.https://h/.extraHeader|Authorization: Bearer x|has an http extraHeader in .git/config (http.https://h/.extraheader)
+http.https://h/.extraHeader|Authorization: Bearer x|has an http extraHeader in .git/config (http.*.extraheader)
 url.https://user:pw@h/.insteadOf|https://h/|has a URL rewrite with a user or password in .git/config (url.*.insteadof)
-url.https://h2/.pushInsteadOf|https://user@h/|has a URL rewrite with a user or password in .git/config
+url.https://h2/.pushInsteadOf|https://user@h/|a URL rewrite with a user or password in .git/config (url.*.pushinsteadof)
 credential.helper|store|has a store credential helper in .git/config (credential.helper)
-credential.https://h.helper|store --file /srv/creds|has a store credential helper in .git/config
-credential.helper|!f() { echo password=x; }; f|has an inline credential helper in .git/config
-credential.https://user:pw@h.helper|osxkeychain|has a credential URL with a user or password in .git/config
+credential.https://h.helper|store --file /srv/creds|has a store credential helper in .git/config (credential.*.helper)
+credential.helper|!f() { echo password=x; }; f|has an inline credential helper in .git/config (credential.helper)
+credential.https://u:p@h.helper|osxkeychain|credential URL with a user or password in .git/config (credential.*.helper)
 include.path|/srv/other.gitconfig|has an include of another config file in .git/config (include.path)
-includeIf.gitdir:/srv/.path|/srv/other.gitconfig|has an include of another config file in .git/config
+includeIf.gitdir:/srv/.path|/srv/other.gitconfig|has an include of another config file in .git/config (includeif.*.path)
+http.proxy|http://user:pw@proxy:8080|has a URL with a user or password in .git/config (http.proxy)
+http.https://h/.proxy|http://user:pw@proxy:8080|has a URL with a user or password in .git/config (http.*.proxy)
+remote.origin.proxy|http://user:pw@proxy:8080|has a remote URL with a user or password in .git/config (remote.*.proxy)
+lfs.url|https://user:pw@h/lfs|has a URL with a user or password in .git/config (lfs.url)
+lfs.https://user:pw@h/.access|basic|has a URL with a user or password in .git/config (lfs.*.access)
+extensions.worktreeConfig|true|has per-worktree config (its config.worktree escapes the checks)
 EOF
   git -C "$hub" config credential.https://h.username "$(fake_token)"
-  refused "gitleaks finds a secret in the .git/config of the hub" hub_check "$hub"
+  refused "gitleaks finds a secret in the .git folder of the hub" hub_check "$hub"
+  refused "  .git/config (" hub_check "$hub"
 }
 
 test_hub_config_refusal_hides_userinfo() {
@@ -220,6 +227,11 @@ test_hub_config_refusal_hides_userinfo() {
   git -C "$hub" config url.https://user:s3cr3t@h/.insteadOf https://h/
   err=$(hub_check "$hub" 2>&1) || true
   case $err in *s3cr3t*) fail "the refusal prints the userinfo: $err" ;; esac
+  git -C "$hub" config --unset-all url.https://user:s3cr3t@h/.insteadOf
+  git -C "$hub" config 'http.https://h/x?private_token=s3cr3t.extraHeader' 'X-A: b'
+  err=$(hub_check "$hub" 2>&1) || true
+  assert_has "$err" "(http.*.extraheader)"
+  case $err in *s3cr3t*) fail "the refusal prints the subsection: $err" ;; esac
 }
 
 test_hub_secret_hidden_by_attributes() {
@@ -247,6 +259,86 @@ test_hub_secret_only_in_reflog() {
   refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
 }
 
+# secret_in_history: a hub whose history holds a fake token in conf.txt, deleted in a later commit.
+secret_in_history() {
+  hub_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/conf.txt"
+  git_q -C "$hub" add conf.txt
+  git_q -C "$hub" commit -m add
+  git_q -C "$hub" rm conf.txt
+  git_q -C "$hub" commit -m del
+}
+
+test_hub_secret_hidden_by_color() {
+  secret_in_history
+  git -C "$hub" config color.ui always
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+  git -C "$hub" config --unset color.ui
+  git -C "$hub" config color.diff always
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+  git -C "$hub" config --unset color.diff
+  printf '[color]\n\tui = always\n\tdiff = always\n' >"$tmp/global"
+  GIT_CONFIG_GLOBAL=$tmp/global refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+}
+
+test_hub_submodule_refused() {
+  local head
+  hub_repo
+  head=$(git -C "$hub" rev-parse HEAD)
+  git -C "$hub" update-index --add --cacheinfo "160000,$head,sub"
+  git_q -C "$hub" commit -m gitlink
+  refused "has a submodule" hub_check "$hub"
+  rm -rf "$hub"
+  hub_repo
+  printf '[submodule "sub"]\n\tpath = sub\n\turl = https://h/sub.git\n\tignore = all\n' >"$hub/.gitmodules"
+  git_q -C "$hub" add .gitmodules
+  git_q -C "$hub" commit -m modules
+  refused "has a submodule" hub_check "$hub"
+  rm -rf "$hub"
+  hub_repo
+  mkdir -p "$hub/.git/modules/sub"
+  refused "has a submodule" hub_check "$hub"
+}
+
+test_hub_linked_worktree_refused() {
+  hub_repo
+  git_q -C "$hub" worktree add "$tmp/wt"
+  refused "is not a plain folder" hub_check "$tmp/wt"
+}
+
+test_hub_secret_in_git_folder() {
+  local err
+  hub_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/.git/info/notes.txt"
+  printf 'info/notes.txt:github-pat:1\n' >"$hub/.git/.gitleaksignore"
+  err=$(hub_check "$hub" 2>&1) && fail "a hub with a secret in .git passes"
+  assert_has "$err" "gitleaks finds a secret in the .git folder of the hub $hub"
+  assert_has "$err" "  .git/info/notes.txt ("
+  case $err in *dotgit*) fail "the refusal names the temp copy: $err" ;; esac
+}
+
+test_hub_secret_behind_clean_filter() {
+  local err
+  hub_repo
+  git -C "$hub" config filter.rev.clean rev
+  git -C "$hub" config filter.rev.smudge rev
+  printf 'secret.txt filter=rev\n' >"$hub/.gitattributes"
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/secret.txt"
+  git_q -C "$hub" add .gitattributes secret.txt
+  git_q -C "$hub" commit -m filtered
+  err=$(hub_check "$hub" 2>&1) && fail "a secret behind a clean filter passes"
+  assert_has "$err" "gitleaks finds a secret in a file of the hub $hub"
+  assert_has "$err" "  secret.txt ("
+}
+
+test_hub_unreadable_object_refuses() {
+  local blob
+  hub_repo
+  blob=$(git -C "$hub" rev-parse HEAD:CLAUDE.md)
+  rm -f "$hub/.git/objects/${blob:0:2}/${blob:2}"
+  refused "gitleaks could not scan the hub" hub_check "$hub"
+}
+
 test_hub_stash_advice_fresh_hub() {
   hub_repo
   printf 'more\n' >>"$hub/CLAUDE.md"
@@ -272,13 +364,13 @@ test_hub_userinfo_remote() {
   git -C "$hub" remote add mirror ssh://git@h/hub.git
   hub_check "$hub" || fail "plain remotes are refused"
   git -C "$hub" remote set-url origin https://user:pw@h/hub.git
-  refused "has a remote URL with a user or password in .git/config (remote.origin.url)" hub_check "$hub"
+  refused "has a remote URL with a user or password in .git/config (remote.*.url)" hub_check "$hub"
   git -C "$hub" remote set-url origin https://h/hub.git
   git -C "$hub" remote set-url --push origin https://user@h/hub.git
-  refused "has a remote URL with a user or password in .git/config (remote.origin.pushurl)" hub_check "$hub"
+  refused "has a remote URL with a user or password in .git/config (remote.*.pushurl)" hub_check "$hub"
   git -C "$hub" config --unset remote.origin.pushurl
   git -C "$hub" remote set-url mirror ssh://git:pw@h/hub.git
-  refused "has a remote URL with a user or password in .git/config (remote.mirror.url)" hub_check "$hub"
+  refused "has a remote URL with a user or password in .git/config (remote.*.url)" hub_check "$hub"
 }
 
 test_hub_secret_in_history() {
