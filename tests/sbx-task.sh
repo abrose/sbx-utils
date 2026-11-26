@@ -912,6 +912,28 @@ vm_remote() {
   git -C "$repo" config --add "remote.sandbox-$1.fetch" "+refs/heads/*:refs/sandboxes/$1/*"
 }
 
+# A clone-mode project without a repo map: gitleaks scans the repo, and a secret in a file git does not track refuses.
+test_clone_project_without_map_scanned_on_new_and_run() {
+  local rc=0 err secret
+  clone_project "{path: ../../clone-repo, clone: true}"
+  secret=$repo/notes.txt
+  printf 'token = "%s_%s"\n' ghp "$(head -c 2000 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-36)" >"$secret"
+  err=$("$sbx_task" new --yes cl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"gitleaks finds a secret in a file of the repo"*"notes.txt (github-pat)"*) ;; *) fail "stderr: $err" ;; esac
+  no_state
+  assert_log_lacks "^env create"
+  rm "$secret"
+  "$sbx_task" new --yes cl t1
+  : >"$STUB_LOG"
+  printf 'token = "%s_%s"\n' ghp "$(head -c 2000 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | cut -c1-36)" >"$secret"
+  rc=0
+  err=$("$sbx_task" run t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"notes.txt (github-pat)"*) ;; *) fail "stderr: $err" ;; esac
+  assert_eq "" "$(cat "$STUB_LOG")"
+}
+
 test_rm_clone_fetches_first() {
   local out
   clone_project "{path: ../../clone-repo, clone: true}"

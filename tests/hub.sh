@@ -504,6 +504,92 @@ test_hub_scan_failure_refuses() {
   PATH=$tmp/bin:$PATH refused "gitleaks could not scan the hub" hub_check "$hub"
 }
 
+# one_repo: a repo at $tmp/repo with one tracked file, and a .gitignore for .env and node_modules.
+one_repo() {
+  repo=$tmp/repo
+  git_q init "$repo"
+  printf '.env*\nnode_modules/\n' >"$repo/.gitignore"
+  printf 'code\n' >"$repo/main.txt"
+  git_q -C "$repo" add .
+  git_q -C "$repo" commit -m init
+}
+
+test_scan_untracked_secret_refused() {
+  local err token
+  one_repo
+  token=$(fake_token)
+  mkdir "$repo/sub"
+  printf 'token = "%s"\n' "$token" >"$repo/sub/notes.txt"
+  err=$(repo_scan "$repo/" 2>&1) && fail "an untracked secret passes"
+  assert_has "$err" "gitleaks finds a secret in a file of the repo $repo that git does not track"
+  assert_has "$err" "  sub/notes.txt (github-pat)"
+  case $err in *"$token"*) fail "the refusal prints the secret" ;; esac
+}
+
+test_scan_ignored_secret_refused() {
+  local err token
+  one_repo
+  token=$(fake_token)
+  printf 'TOKEN=%s\n' "$token" >"$repo/.env"
+  err=$(repo_scan "$repo" 2>&1) && fail "an ignored secret passes"
+  assert_has "$err" "  .env ("
+  case $err in *"$token"*) fail "the refusal prints the secret" ;; esac
+}
+
+test_scan_gitleaksignore_refused() {
+  one_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$repo/notes.txt"
+  # gitleaks would read the fingerprint of the finding (<path>:<rule>:<line>) from the top of the repo and hide it.
+  printf '%s/notes.txt:github-pat:1\n' "$repo" >"$repo/.gitleaksignore"
+  refused "has a .gitleaksignore" repo_scan "$repo"
+}
+
+test_scan_tracked_secret_ignored() {
+  local out
+  one_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$repo/conf.txt"
+  git_q -C "$repo" add conf.txt
+  git_q -C "$repo" commit -m conf
+  out=$(repo_scan "$repo" 2>&1) || fail "a tracked secret refuses: $out"
+  assert_eq "" "$out"
+}
+
+test_scan_env_warning_and_cap() {
+  local out i
+  one_repo
+  for i in 01 02 03 04 05 06 07; do printf 'A=1\n' >"$repo/.env.$i"; done
+  mkdir "$repo/app"
+  for i in 08 09 10 11 12; do printf 'A=1\n' >"$repo/app/.env.$i"; done
+  printf 'A=1\n' >"$repo/.environment-not-needed.txt"
+  printf 'B=1\n' >"$repo/envfile"
+  git_q -C "$repo" add -f .env.01
+  out=$(repo_scan "$repo" 2>&1) || fail "env files without a secret refuse: $out"
+  assert_has "$out" "warning: .env.02 is readable in the VM (clone mode mounts the whole repo)"
+  assert_has "$out" "warning: app/.env.08 is readable in the VM (clone mode mounts the whole repo)"
+  assert_has "$out" "warning: .environment-not-needed.txt is readable in the VM"
+  case $out in *"warning: .env.01 "*) fail "a tracked file is warned about: $out" ;; esac
+  case $out in *envfile*) fail "a name without the .env start is warned about: $out" ;; esac
+  assert_eq 10 "$(grep -c '^warning: ' <<<"$out")"
+  assert_has "$out" "and 2 more"
+}
+
+test_scan_node_modules_only_no_finding() {
+  local out
+  one_repo
+  mkdir -p "$repo/node_modules/x"
+  printf 'module.exports = 1\n' >"$repo/node_modules/x/index.js"
+  out=$(repo_scan "$repo" 2>&1) || fail "node_modules refuses: $out"
+  assert_eq "" "$out"
+}
+
+test_scan_failure_refuses() {
+  one_repo
+  mkdir "$tmp/bin"
+  printf '#!/bin/sh\nexit 2\n' >"$tmp/bin/gitleaks"
+  chmod +x "$tmp/bin/gitleaks"
+  PATH=$tmp/bin:$PATH refused "gitleaks could not scan the repo" repo_scan "$repo"
+}
+
 out=$(mktemp)
 passed=0
 total=0

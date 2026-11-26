@@ -364,6 +364,7 @@ cmd_new() {
   if [ "$hub" -eq 0 ]; then
     [ "$repos_given" -eq 0 ] && [ "$base_given" -eq 0 ] ||
       die "--repos and --base are for hub projects, and $file names no sbx-kit-repos"
+    [ "$ws_mode" != clone ] || [ -z "$workspace" ] || repo_scan "$workspace" || exit 1
   else
     [ "$repos_given" -eq 1 ] || repos=$(yq -r '.args.repos.default // ""' "$file")
     [ "$base_given" -eq 1 ] || base=$(yq -r '.args.base.default // ""' "$file")
@@ -421,6 +422,8 @@ cmd_run() {
       psbx "$PROJECT" stop "$task" || die "cannot stop $task (sbx stop failed); run 'sbx-task run $task' again"
       repos_ready || repos_not_ready " after a restart"
     fi
+  elif [ "$MODE" = clone ] && [ -n "$REPO" ]; then
+    repo_scan "$REPO" || exit 1
   fi
   env_args
   cd "$(project_dir "$PROJECT")"

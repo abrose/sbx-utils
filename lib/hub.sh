@@ -379,6 +379,14 @@ hub_copy_objects() {
   done <"$3"
 }
 
+# hub_git_env: for the subshell of a scan: git's global and system config off, no replace refs, no git variable of the
+# owner that points git elsewhere or runs a program.
+hub_git_env() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
+    GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_ATTR_SOURCE GIT_EXTERNAL_DIFF
+}
+
 # hub_scan <hub>: three pinned gitleaks runs, with git's global and system config off.
 # 1. The history: every commit of every ref and reflog, on a copy of .git with a minimal config (hub_history_copy). No
 #    setting of the hub or of the owner (color, attributes, diff drivers) reaches git log, and the log options read
@@ -395,9 +403,7 @@ hub_scan() (
     echo "gitleaks not found; the hub needs a secret scan: install gitleaks (brew install gitleaks)" >&2
     return 1
   }
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1
-  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
-    GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_ATTR_SOURCE GIT_EXTERNAL_DIFF
+  hub_git_env
   tmpd=$(mktemp -d)
   trap 'rm -rf "$tmpd"' EXIT
   printf '[extend]\nuseDefault = true\n' >"$tmpd/gitleaks.toml"
@@ -436,4 +442,71 @@ hub_scan() (
   hub_found "$tmpd" "$rc" "$hub" "gitleaks finds a secret in a file of the hub $hub, and the VM can read it:" \
     "remove the secret and rotate it; if it was ever committed, start a fresh hub (git init)" \
     '"  \(.File | ltrimstr($hub)) (\(.RuleID))"'
+)
+
+# repo_git <repo> <git args...>: git on the repo with the pinned options (no fsmonitor, no untracked cache, literal
+# pathspecs), so no setting of the repo runs a program or reads a path as a pattern.
+repo_git() {
+  local repo=$1
+  shift
+  git -C "$repo" -c core.fsmonitor=false -c core.untrackedCache=false --literal-pathspecs "$@"
+}
+
+# repo_scan <repo>: for a one-repo isolated project in clone mode: the VM reads the whole repo, untracked and ignored
+# files too (F23), and build output there is normal, so there is no clean check. One gitleaks dir run (pinned as in
+# hub_scan); a finding in a file that git tracks is ignored (it is in the history the owner knows), a finding in any
+# other file refuses with its path and rule id. A failed scan refuses. Then it warns about each untracked or ignored
+# file whose name starts with .env, at most 10. Never follows a link, never writes outside its temp folder.
+# shellcheck disable=SC2016
+repo_scan() (
+  local repo=${1%/} tmpd file rule total=0 found="" n=0 path rc=0
+  command -v gitleaks >/dev/null 2>&1 || {
+    echo "gitleaks not found; the repo needs a secret scan: install gitleaks (brew install gitleaks)" >&2
+    return 1
+  }
+  # gitleaks dir reads a .gitleaksignore at the top of the scanned folder, whatever the ignore path is, and it would hide
+  # a finding (as in hub_check).
+  if [ -e "$repo/.gitleaksignore" ] || [ -L "$repo/.gitleaksignore" ]; then
+    echo "the repo $repo has a .gitleaksignore, which hides findings of the secret scan; remove it from the repo" >&2
+    return 1
+  fi
+  hub_git_env
+  tmpd=$(mktemp -d)
+  trap 'rm -rf "$tmpd"' EXIT
+  printf '[extend]\nuseDefault = true\n' >"$tmpd/gitleaks.toml"
+  mkdir "$tmpd/ignore"
+  hub_gitleaks "$tmpd" dir "$repo" || rc=$?
+  if [ "$rc" -eq "$hub_leaks_rc" ]; then
+    # A NUL ends each value: a file name can hold any other byte.
+    if jq --raw-output0 --arg repo "$repo/" '.[] | (.File | ltrimstr($repo)), .RuleID' "$tmpd/report.json" \
+      >"$tmpd/findings" 2>/dev/null && [ -s "$tmpd/findings" ]; then
+      while IFS= read -r -d '' file && IFS= read -r -d '' rule; do
+        total=$((total + 1))
+        repo_git "$repo" ls-files --error-unmatch -- "$file" >/dev/null 2>&1 || found+="  $file ($rule)"$'\n'
+      done <"$tmpd/findings"
+    fi
+    [ "$total" -gt 0 ] || rc=2
+  fi
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne "$hub_leaks_rc" ]; then
+    echo "gitleaks could not scan the repo $repo (exit $rc); check that 'gitleaks version' works, then try again" >&2
+    return 1
+  fi
+  if [ -n "$found" ]; then
+    echo "gitleaks finds a secret in a file of the repo $repo that git does not track, and the VM can read it:" >&2
+    hub_list "${found%$'\n'}"
+    echo "remove the secret and rotate it, or move the file out of the repo: the VM reads every file of a clone-mode repo" >&2
+    return 1
+  fi
+  # --others without --exclude-standard lists the untracked and the ignored files.
+  repo_git "$repo" ls-files -z --others >"$tmpd/others" 2>/dev/null || {
+    echo "cannot list the files of the repo $repo (git ls-files failed)" >&2
+    return 1
+  }
+  while IFS= read -r -d '' path; do
+    [[ ${path##*/} == .env* ]] || continue
+    n=$((n + 1))
+    [ "$n" -gt 10 ] || echo "warning: $path is readable in the VM (clone mode mounts the whole repo)" >&2
+  done <"$tmpd/others"
+  [ "$n" -le 10 ] || echo "and $((n - 10)) more" >&2
+  return 0
 )
