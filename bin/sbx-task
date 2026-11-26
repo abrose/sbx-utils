@@ -6,6 +6,8 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 . "$here/../lib/paths.sh"
 # shellcheck source-path=SCRIPTDIR source=../lib/hub.sh
 . "$here/../lib/hub.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/ssh.sh
+. "$here/../lib/ssh.sh"
 state=$(stack_state)
 projects=${SBX_PROJECTS:-$HOME/.sbx-projects}
 # sbx runs in the project folder, so the paths of the project files must not depend on the working folder.
@@ -379,6 +381,8 @@ cmd_new() {
     [ "$ws_mode" != clone ] || ws=$workspace
     hub_checks "$file" "$ws"
   fi
+  ! needs_ssh "$file" "$map" || ssh_ready "$project"
+  gitlab_reminder "$file"
   mkdir -p "$tasks" "$ports"
   (set -C && : >"$tasks/$task.env") 2>/dev/null || die "task exists: $task"
   PORT_BASE=
@@ -428,6 +432,10 @@ cmd_run() {
     fi
   elif [ "$MODE" = clone ] && [ -n "$REPO" ]; then
     repo_scan "$REPO" || exit 1
+  fi
+  if needs_ssh "$file" "$map"; then
+    instance_here "$PROJECT"
+    ssh_ready "$PROJECT"
   fi
   env_args
   cd "$(project_dir "$PROJECT")"

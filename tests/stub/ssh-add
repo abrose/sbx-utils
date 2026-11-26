@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Logs "SSH_AUTH_SOCK=<value> <args>" to $STUB_SSH_ADD_LOG, prints $STUB_SSH_ADD_OUT (lines in ssh-add -L form:
+# "<type> <base64> <comment>") and exits ${STUB_SSH_ADD_RC:-0}.
+printf 'SSH_AUTH_SOCK=%s %s\n' "${SSH_AUTH_SOCK-}" "$*" >>"${STUB_SSH_ADD_LOG:?}"
+[ -z "${STUB_SSH_ADD_OUT:-}" ] || printf '%s\n' "$STUB_SSH_ADD_OUT"
+exit "${STUB_SSH_ADD_RC:-0}"

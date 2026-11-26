@@ -4,6 +4,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
 . "$here/../lib/paths.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/ssh.sh
+. "$here/../lib/ssh.sh"
 label=io.github.abrose.sbx-agent
 plist=$HOME/Library/LaunchAgents/$label.plist
 sock=$(agent_socket)
@@ -59,31 +61,6 @@ agent_keys() {
   [ "$rc" -le 1 ] || return 1
   [ "$rc" -eq 0 ] || return 0
   { read -r nkeys && read -r ktypes; } < <(key_summary <<<"$out") || true
-}
-
-# key_summary: reads the lines of ssh-add -L and prints the key count, then the key types ("ED25519, RSA"). The
-# comment ends a line as it is, newlines included, so only a line that starts with a known key type and a key blob
-# counts, and only the fixed name of its type is printed: never a field of the line. A key of a type outside the list
-# does not count.
-key_summary() {
-  awk '
-    BEGIN {
-      split("ssh-ed25519 ED25519 ssh-rsa RSA ssh-dss DSA ecdsa-sha2-nistp256 ECDSA ecdsa-sha2-nistp384 ECDSA " \
-        "ecdsa-sha2-nistp521 ECDSA sk-ssh-ed25519@openssh.com ED25519-SK " \
-        "sk-ecdsa-sha2-nistp256@openssh.com ECDSA-SK", a, " ")
-      for (i = 1; i in a; i += 2) {
-        name[a[i]] = a[i + 1]
-        t = a[i]
-        sub(/@openssh\.com$/, "", t)
-        name[t "-cert-v01@openssh.com"] = a[i + 1] "-CERT"
-      }
-    }
-    ($1 in name) && $2 ~ /^AAAA[A-Za-z0-9+\/=]+$/ {
-      n++
-      s = s (n > 1 ? ", " : "") name[$1]
-    }
-    END {print n + 0; print s}
-  '
 }
 
 # keys_text: "1 key (ED25519)", "2 keys (ED25519, RSA)", "0 keys".

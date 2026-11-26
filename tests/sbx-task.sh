@@ -34,6 +34,11 @@ setup() {
   export STUB_TEMPLATES=$tmp/templates.json STUB_CWD_LOG=$tmp/cwd.log
   export PATH=$root/tests/stub:$orig_path
   unset STUB_EXEC_OUT STUB_EXEC_RC STUB_EXEC_DIR STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC STUB_WHICH_RC
+  unset STUB_SSH_ADD_OUT STUB_SSH_ADD_RC
+  export STUB_SETTINGS=$tmp/settings STUB_SSH_ADD_LOG=$tmp/ssh-add.log
+  agent_sock=$tmp/agent.sock
+  printf 'ssh.agentForwardingEnabled true\nssh.agentSocketPath %s\n' "$agent_sock" >"$STUB_SETTINGS"
+  : >"$STUB_SSH_ADD_LOG"
   : >"$STUB_LOG"
   : >"$STUB_SANDBOXES"
   : >"$STUB_CWD_LOG"
@@ -1483,6 +1488,150 @@ test_old_record_without_repos() {
   assert_eq "t1 demo t1 30000" "$("$sbx_task" ls)"
   "$sbx_task" run t1
   assert_log_has "env run $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
+# key1 and key2: lines of ssh-add -L, with a comment that holds an email address.
+key1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeyonetestkeyonetestkeyone owner-mail@example.com (ED25519)'
+key2='ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCtestkeytwo owner-mail@example.com (RSA)'
+
+# gitlab_project: the project "gl", which names sbx-kit-gitlab.
+gitlab_project() {
+  mkdir -p "$SBX_PROJECTS/gl"
+  printf 'check\n' >"$SBX_PROJECTS/gl/.sbx-instance"
+  cat >"$SBX_PROJECTS/gl/sbxenv.yaml" <<'EOF'
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  portBase: {required: true}
+kits:
+  - git+https://github.com/abrose/sbx-kit-gitlab.git#ref=abc
+EOF
+}
+
+reminder_head="sbx-task: gl uses sbx-kit-gitlab. The kit does not block approve or merge. Check each GitLab project:"
+
+test_new_gitlab_refuses_without_key() {
+  local rc=0 err
+  gitlab_project
+  export STUB_SSH_ADD_RC=1
+  err=$("$sbx_task" new gl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the SSH agent for sbx holds no key: run sbx-agent load" "$err"
+  assert_log_lacks "^env create"
+  assert_eq "" "$(ls -A "$SBX_STACK_STATE/tasks" 2>/dev/null)"
+}
+
+test_new_gitlab_refuses_agent_down() {
+  local rc=0 err
+  gitlab_project
+  export STUB_SSH_ADD_RC=2
+  err=$("$sbx_task" new gl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the SSH agent for sbx is not running ($agent_sock): run sbx-agent install" "$err"
+  assert_log_lacks "^env create"
+}
+
+test_new_gitlab_refuses_forwarding_off() {
+  local rc=0 err
+  gitlab_project
+  printf 'ssh.agentForwardingEnabled false\nssh.agentSocketPath %s\n' "$agent_sock" >"$STUB_SETTINGS"
+  export STUB_SSH_ADD_OUT=$key1
+  err=$("$sbx_task" new gl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the sbx instance check does not forward an SSH agent, and gl needs one: the owner runs 'sbx-agent install' \
+and the commands it prints" "$err"
+  assert_log_lacks "^env create"
+  assert_eq "" "$(cat "$STUB_SSH_ADD_LOG")"
+}
+
+test_new_gitlab_warns_two_keys() {
+  local err
+  gitlab_project
+  export STUB_SSH_ADD_OUT="$key1"$'\n'"$key2"
+  err=$("$sbx_task" new gl t1 2>&1)
+  case $err in
+    *"sbx-task: the SSH agent for sbx holds 2 keys, and the VM can sign with each; 'sbx-agent load' leaves one"*) ;;
+    *) fail "stderr: $err" ;;
+  esac
+  assert_log_has "env create $(targs t1) $SBX_PROJECTS/gl/sbxenv.yaml"
+}
+
+test_new_gitlab_prints_reminder() {
+  local err rc=0
+  gitlab_project
+  export STUB_SSH_ADD_OUT=$key1
+  err=$("$sbx_task" new gl t1 2>&1)
+  assert_eq "$reminder_head
+  - the token user has the Developer role
+  - the target branch is protected: \"Allowed to merge\" and \"Allowed to push\" are Maintainers (or No one), no force push
+  - at least 1 approval is required, and \"Prevent approval by the author\" is on
+  - secret CI variables are protected" "$err"
+  assert_log_has "env create $(targs t1) $SBX_PROJECTS/gl/sbxenv.yaml"
+  # The reminder comes before the create: it shows although the create fails.
+  export STUB_CREATE_RC=1
+  err=$("$sbx_task" new gl t2 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in "$reminder_head"*) ;; *) fail "stderr: $err" ;; esac
+}
+
+test_new_ssh_url_in_map_checks_agent() {
+  local rc=0 err
+  export STUB_EXEC_OUT=ok
+  yq -i '.kits[1].args.map = "alpha=git@gitlab.example.com:group/alpha.git"' "$hub_file"
+  export STUB_SSH_ADD_RC=1
+  err=$("$sbx_task" new hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the SSH agent for sbx holds no key: run sbx-agent load" "$err"
+  assert_log_lacks "^env create"
+  export STUB_SSH_ADD_OUT=$key1 STUB_SSH_ADD_RC=0
+  err=$("$sbx_task" new hub t1 2>&1)
+  case $err in *"uses sbx-kit-gitlab"*) fail "reminder without the gitlab kit: $err" ;; esac
+  assert_log_has "env create $(targs t1) --env-arg repos=alpha --env-arg base= $hub_file"
+}
+
+test_new_https_only_skips_check() {
+  export STUB_EXEC_OUT=ok
+  export STUB_SSH_ADD_RC=2
+  rm -f "$STUB_SETTINGS"
+  "$sbx_task" new hub t1
+  assert_eq "" "$(cat "$STUB_SSH_ADD_LOG")"
+  assert_log_has "env create $(targs t1) --env-arg repos=alpha --env-arg base= $hub_file"
+}
+
+test_run_gitlab_refuses_without_key() {
+  local rc=0 err
+  gitlab_project
+  export STUB_SSH_ADD_OUT=$key1
+  "$sbx_task" new gl t1 2>/dev/null
+  export STUB_SSH_ADD_RC=1
+  : >"$STUB_LOG"
+  err=$("$sbx_task" run t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the SSH agent for sbx holds no key: run sbx-agent load" "$err"
+  assert_log_lacks "^env run"
+  export STUB_SSH_ADD_RC=0
+  "$sbx_task" run t1 2>/dev/null
+  assert_log_has "env run $(targs t1) $SBX_PROJECTS/gl/sbxenv.yaml"
+}
+
+test_ssh_ready_uses_instance_socket() {
+  gitlab_project
+  export STUB_SSH_ADD_OUT=$key1
+  "$sbx_task" new gl t1 2>/dev/null
+  assert_eq "SSH_AUTH_SOCK=$agent_sock -L" "$(cat "$STUB_SSH_ADD_LOG")"
+}
+
+test_output_hides_key_comment() {
+  local out
+  gitlab_project
+  export STUB_SSH_ADD_OUT="$key1"$'\n'"$key2"
+  out=$("$sbx_task" new gl t1 2>&1)
+  case $out in *owner-mail*) fail "output shows the key comment: $out" ;; esac
+  export STUB_SSH_ADD_RC=1
+  out=$("$sbx_task" new gl t2 2>&1) || true
+  case $out in *owner-mail*) fail "output shows the key comment: $out" ;; esac
 }
 
 out=$(mktemp)
