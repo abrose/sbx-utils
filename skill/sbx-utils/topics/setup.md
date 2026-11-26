@@ -29,10 +29,10 @@ Ask the owner, one question at a time:
    digit, at most 37 characters (the template task `<project>-tpl` must fit in 41).
 2. **The instance.** A name from `sbx-instance list`.
 3. **The repos.** One repo: its path on the Mac. Several repos: the origin URL of each (the VM clones them; see
-   "A project with several repos: the hub"). A repo on GitHub gets a map entry. A GitLab repo gets none: report it
-   instead of writing a map entry ([report](report.md)), and say "sbx-kit-gitlab is being built (its own plan); until
-   it ships, a GitLab repo stays out of the map".
-4. **The language stack and the layers.** Node, Docker, GitHub, a browser for website tests, a Claude account of its
+   "A project with several repos: the hub"). A repo on GitHub gets a map entry. A GitLab repo gets the SSH entry
+   `<repo>=git@<host>:<group>/<repo>.git` and the kit `sbx-kit-gitlab` ([kits](kits.md)). Ask for the GitLab host and
+   its SSH host keys (from the admin of the host, or its published list). One GitLab host per sandbox.
+4. **The language stack and the layers.** Node, Docker, GitHub, GitLab, a browser for website tests, a Claude account of its
    own. Each layer must be a row of [kits](kits.md).
 5. **The workspace mode.** Isolated is the default, for one repo and for several. Several repos: isolated mode on a
    hub (below), unless the owner needs the Mac to run the code (for example game development). Then shared mode on
@@ -40,7 +40,7 @@ Ask the owner, one question at a time:
 6. **Secrets and their source commands.** The name of each secret and the command that prints it on the Mac
    (`gopass show -o <path>`, `op read <ref>`, `security find-generic-password -w ...`). Never the value.
 7. **Where each secret goes.** A secret that a kit row of [kits](kits.md) covers (the GitHub token, a Claude token)
-   goes the way that row says. Every other secret goes through sbx-broker, which swaps headers too (topic
+   (the GitHub token, the GitLab token, a Claude token) goes the way that row says. Every other secret goes through sbx-broker, which swaps headers too (topic
    [broker](broker.md)). When the broker cannot carry it either, write a report. Never a `secrets` or `bindings`
    block of your own in the project file.
 8. **Ports.** The dev servers that the owner opens on the Mac, and their ports in the sandbox.
@@ -129,8 +129,10 @@ refuse with a message; [debug](debug.md), check 8, has each message and its fix.
    `printf '/%s\n' <path> >>"$SBX_REPO_DIR/.git/info/exclude"`.
 4. The project file from [the hub template](../templates/hub-sbxenv.yaml): the repo map (`name=<origin URL>`, no
    credential, no user in an `https` URL), the default set `repos`, and the kits of [kits](kits.md).
-5. A repo on GitLab: no map entry. Report it ([report](report.md)) and say "sbx-kit-gitlab is being built (its own
-   plan); until it ships, a GitLab repo stays out of the map".
+5. A repo on GitLab: the map entry `<repo>=git@<host>:<group>/<repo>.git`, the kit entry of `sbx-kit-gitlab` with its
+   `bindings` and `secrets` lines ([kits](kits.md)). Tell the owner the steps of the GitLab path: `sbx-agent install`
+   once, `sbx-agent load <key file>` once per workday, the GitLab settings checklist. `sbx-task new` checks the agent
+   and prints the checklist as a reminder. Every create runs in the owner's terminal: print the `sbx-task` command.
 
 Tell the owner: the task works on its own clones in the VM. The agent's commits come back to the Mac only through
 `sbx-task rm` (it fetches the hub's branches into `refs/sandboxes/<task>/`), and the agent pushes the repos from the

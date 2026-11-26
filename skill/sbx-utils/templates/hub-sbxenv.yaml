@@ -14,7 +14,8 @@ args:
 kits:
   - docker.io/docker/sbx-kit-claude:latest # the base image decides the Claude Code version, not this tag
   # The repo map holds origin URLs, never a credential: https://<host>/<path>, ssh://<host>/<path> or git@<host>:<path>.
-  # A GitLab repo has no entry (sbx-kit-gitlab is being built, its own plan); the skill reports it instead.
+  # A GitLab repo gets the entry <repo>=git@<host>:<group>/<repo>.git and the kit sbx-kit-gitlab with its bindings and
+  # secrets lines (topics/kits.md). The VM clones it over SSH: the owner runs sbx-agent install and sbx-agent load.
   - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=<sha>   # the pin of topics/kits.md
     args:
       map: "<repo-a>=https://github.com/<owner>/<repo-a>.git,<repo-b>=https://github.com/<owner>/<repo-b>.git"
@@ -39,6 +40,7 @@ ports:
     host: ${{ env.args.port0 }}
 # The skill adds secrets, bindings and lifecycle lines only from a kit row of topics/kits.md, never a block of its
 # own. With any of these lines, or with sbx-kit-github, every create runs in the owner's terminal, without --yes.
+# The same holds for sbx-kit-gitlab.
 sandboxOptions:
   # The base image: build.sh in sbx-stack-base builds it and loads it into sbx as a template.
   template: sbx-stack-base:0

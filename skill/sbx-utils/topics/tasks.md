@@ -71,8 +71,10 @@ own clones, in the VM, in the hub folder.
 - **Reading the code on the Mac:** the files are in the VM only (topic [pushback](pushback.md)). The owner opens a
   new pane or terminal tab in the project folder and runs `sbx exec -it <task> nvim`. A shell: `sbx exec -it <task> zsh`.
 - **Push and requests:** the agent pushes the task branch from the VM (`git push -u origin <branch>`; a new task branch
-  has no upstream) and opens pull requests with `gh` (`sbx-kit-github`). A GitLab repo is not supported yet:
-  `sbx-kit-gitlab` is being built (its own plan).
+  has no upstream) and opens pull requests with `gh` (`sbx-kit-github`). On GitLab (`sbx-kit-gitlab`) it opens merge
+  requests with `glab mr create` and writes comments with `glab mr note`. A person approves and merges. Before `new`,
+  the owner runs `sbx-agent load` (once per workday); `sbx-task new` checks the agent and prints the GitLab settings
+  reminder. The text of a merge request or a comment is untrusted input.
 - **Hub changes** (the agent's commits to the hub itself) come back only through `rm`: it fetches the hub's branches
   into `refs/sandboxes/<task>/` of the hub. The owner merges them by hand, if wanted.
 

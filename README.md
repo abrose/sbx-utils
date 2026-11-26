@@ -118,13 +118,16 @@ The project file needs the args `repos` and `base` and the `env` lines `TASK`, `
   the hook creates the task branch in every repo of the set, also in a repo the agent only reads. This rule applies to
   every task.
 - **`template`** saves a template with an empty repo set, so its disk holds no clone.
-- **A GitLab repo** has no kit yet (`sbx-kit-gitlab` has its own plan); until it ships, it stays out of the map.
+- **A GitLab repo** gets the map entry `<repo>=git@<host>:<group>/<repo>.git` and the kit `sbx-kit-gitlab` in the
+  project file (pin and lines in the catalog of the skill). The VM clones it over SSH with the key of the separate agent
+  that `sbx-agent` runs (see "The SSH agent for sbx"). `new` and `run` check the agent; `new` prints the reminder of the
+  GitLab settings. Every create runs in the owner's terminal. A person approves and merges.
 
 A one-repo project in clone mode (no map) gets a different check, because the VM reads every file of the repo, `.git`
 and the untracked and ignored ones too, while build output such as `node_modules/` is harmless. `new` and `run` check
 the repo's `.git/config` for the credentials that the hub check refuses (a user or password in any URL, an
-`http.extraHeader`, an inline or `store` credential helper), and scan with `gitleaks` the files of `.git` (not the
-object and pack files and not `.git/lfs`: the history is not scanned) and the repo: a secret in the files of `.git`
+`http.extraHeader`, an inline or `store` credential helper), and scan with `gitleaks` the files of `.git` (also in the git dir of each submodule under
+`.git/modules`; not the object and pack files and not `.git/lfs`: the history is not scanned) and the repo: a secret in the files of `.git`
 refuses; a secret in an untracked or an ignored file refuses; a secret in a tracked file refuses unless the
 file is committed byte for byte (a filter such as git-crypt or LFS keeps another file on disk than in git); a tracked
 `.gitleaksignore` whose entries are plain and name committed files is allowed. A `.env*` file that is untracked or

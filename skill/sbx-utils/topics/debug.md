@@ -218,7 +218,7 @@ credential: they name a path, a rule id or a repo name.
 | A `clone` step | The origin is not reachable or not allowed | Check 4 for a blocked host (`sbx-kit-github` owns the GitHub rules); a private repo needs the token bound before the create ([kits](kits.md)); a wrong URL in the map: fix the map |
 | A `name` or `path` step, or `not in the repo map` | The set names a repo that the map lacks, a bad name, or a folder that is no clone | Fix the map or the set; a folder in the hub that is no clone: the owner removes it from the hub |
 | A `branch`, `files` or `setup` step | The branch checkout, the copy of `files/<repo>/` or `setup/<repo>.sh` failed | The owner fixes the hub file or the script and commits the hub again |
-| A GitLab host | No kit: `sbx-kit-gitlab` is being built (its own plan) | Leave the repo out of the map; a report |
+| A GitLab host | The project file lacks `sbx-kit-gitlab`, or the SSH side is not ready | The kit entry and the map entry `git@<host>:<group>/<repo>.git` ([kits](kits.md)); then check 9 |
 
 After the fix, the owner runs `sbx-task run <task>` in their terminal: its start runs the hook again. A repo whose
 folder already exists is skipped; a clone that failed halfway was removed.
@@ -231,3 +231,25 @@ folder already exists is skipped; a clone that failed halfway was removed.
 | `run` stops with `the repos of <task> are not ready` every time, for a repo that can never clone (deleted, or access gone) | The set of the task is fixed in its record, and the hook fails that repo at each start | Push the other repos from a shell in the task (`sbx exec -it <task> zsh`), then `sbx-task rm <task>` |
 | `the record of <task> names no clone-mode hub` | The project file names `sbx-kit-repos`, but the task was made before (or without) the hub | `sbx-task rm <task>`, then `sbx-task new` again |
 | `cannot stop <task>` | `sbx stop` failed during the restart of `run` | `sbx-task run <task>` again; if it fails again, check 1 |
+
+## 9. The SSH agent and GitLab
+
+Only for a project with `sbx-kit-gitlab`, or with an `ssh://` or `git@<host>:` URL in its map. You run `sbx-agent
+status` in the project folder: it shows the job, the number and types of the keys (never a key comment), and the
+settings of the project's instance. It changes nothing. A fix goes to the owner: `sbx-agent install`, `sbx-agent load`
+and the `sbx settings set` and `sbx daemon restart` commands run in the owner's terminal (`sbx daemon restart` stops
+the running sandboxes of the instance).
+
+| Message or symptom | Means | Fix, by the owner |
+|---|---|---|
+| `the sbx instance <instance> does not forward an SSH agent, and <project> needs one` | The instance has no `ssh.agentForwardingEnabled true` | `sbx-agent install`, then the `sbx settings set` commands it prints, in a folder of this instance, and one `sbx daemon restart` |
+| `the SSH agent for sbx is not running (<socket>)` | The launchd job is not loaded, or the instance points at a socket that no agent answers on (an old scratch agent) | `sbx-agent install`; `sbx-agent status` names a mismatch of the socket and prints the settings command |
+| `the SSH agent for sbx holds no key` | The agent runs and is empty: a new login, a reboot, or the 8 hour lifetime of the key ended | `sbx-agent load <key file>` (later `sbx-agent load`) |
+| `the SSH agent for sbx holds <n> keys, and the VM can sign with each` | A warning: someone added a key by hand | `sbx-agent load` leaves exactly one key |
+| `no binding authorizes <service>` at the create | The project file lacks the `bindings` entry for the service of the kit (default `gitlab`), or the owner did not approve it. The first create asks for the approval | Add the `bindings` and `secrets` lines ([kits](kits.md), "sbx-kit-gitlab"). The create runs in the owner's terminal, without `--yes` |
+| `Permission denied (publickey)` in the VM | The agent holds no key, a wrong key, or the instance does not forward the agent | `sbx-agent status`; then the rows above. The key must be a key of the GitLab account (or a deploy key with write access) |
+| A host key refusal in the VM | The `hostKeys` arg is wrong or old | The owner gets the keys again from the admin of the host, compares them with what the host answers now (the kit's README, "The host keys"), and fixes the arg |
+
+After a fix, a running sandbox needs `sbx-task run <task>` in the owner's terminal, since the agent forward is read at
+the start. The reminder of the GitLab settings (`sbx-task: <project> uses sbx-kit-gitlab. ...`) is no error: it asks
+the owner to check the settings of each GitLab project ([kits](kits.md)).

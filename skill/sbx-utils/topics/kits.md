@@ -1,6 +1,6 @@
 # The kit catalog
 
-Last updated: 2026-11-26 (`sbx-kit-repos` pinned).
+Last updated: 2026-11-26 (`sbx-kit-repos` and `sbx-kit-gitlab` pinned).
 
 The only source of kits for a project file. Each pin is the commit of `origin/main` of the kit repo on that date.
 Every project file starts with the agent kit `docker.io/docker/sbx-kit-claude:latest` (the base image decides the
@@ -14,7 +14,8 @@ its place.
 | [sbx-kit-node](https://github.com/abrose/sbx-kit-node) | pnpm through corepack (the version of `packageManager`); a `node_modules` of the sandbox's own over each one of the workspace; runtime rule `registry.npmjs.org` `GET`, `HEAD`. node comes from the base image | `corepackDownloadPrompt`: `"0"` (default, no prompt) or `"1"` | none | `git+https://github.com/abrose/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c` |
 | [sbx-kit-docker](https://github.com/abrose/sbx-kit-docker) | Docker Hub pulls through one mirror on the Mac; Docker Hub rules (pull only); a disk warning; agent context. Docker, Compose and Testcontainers run in every sandbox already | `mirrorPort`: default `29500` | `host/sbx-docker-mirror` with `up`, `status`, `down` or `purge`. The owner runs `host/sbx-docker-mirror up` once per Mac (Docker Desktop running), and sets the image disk: `sbx-instance run <instance> -- settings set sandbox.disk.dockerVolume 25g`. "Check the Mac" checks that a clone exists. The host script is not pinned: a `git pull` in that clone changes code that runs on the Mac | `git+https://github.com/abrose/sbx-kit-docker.git#ref=8f997b9be58b64292b82b4afd532753dcee183d0` |
 | [sbx-kit-github](https://github.com/abrose/sbx-kit-github) | `git` and `gh` for the repos of one GitHub owner; the token stays on the Mac side of the sbx proxy; SSH remotes read as HTTPS in the VM | `owner` (required): the GitHub user or organisation | none. The owner makes a fine-grained token for the project's repos only, and binds it before each create: `sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'`. The command and each file it loads stay outside every folder that a sandbox can write. Never list a repo with a self-hosted runner on a machine of the owner's; protect the default branch | `git+https://github.com/abrose/sbx-kit-github.git#ref=ccd65013401fa13a1a8d2a6d605e7157831a00d6` |
-| [sbx-kit-repos](https://github.com/abrose/sbx-kit-repos) | The hub of a project with several repos: at each start the VM clones the repos of the task (`TASK_REPOS`) from the origin URLs of the map into the hub, on the task branch; copies `files/<repo>/` and runs `setup/<repo>.sh`; writes `~/.sbx-repos/status`. The kit allows no host: `sbx-kit-github` allows GitHub | `map` (required for a task with repos): `name=url` pairs with commas, origin URLs with no credential | The owner makes the hub (a git repo with a first commit, topic [setup](setup.md), "A project with several repos: the hub"). A GitLab repo has no kit yet: `sbx-kit-gitlab` is being built (its own plan), so a GitLab repo stays out of the map | `git+https://github.com/abrose/sbx-kit-repos.git#ref=51c5a6c69c99bf5e948aa141177d769f8a598651` |
+| [sbx-kit-repos](https://github.com/abrose/sbx-kit-repos) | The hub of a project with several repos: at each start the VM clones the repos of the task (`TASK_REPOS`) from the origin URLs of the map into the hub, on the task branch; copies `files/<repo>/` and runs `setup/<repo>.sh`; writes `~/.sbx-repos/status`. The kit allows no host: `sbx-kit-github` allows GitHub | `map` (required for a task with repos): `name=url` pairs with commas, origin URLs with no credential | The owner makes the hub (a git repo with a first commit, topic [setup](setup.md), "A project with several repos: the hub"). A GitLab repo gets a map entry `git@<host>:<group>/<repo>.git`, and the project file gets `sbx-kit-gitlab` (next row) | `git+https://github.com/abrose/sbx-kit-repos.git#ref=51c5a6c69c99bf5e948aa141177d769f8a598651` |
+| [sbx-kit-gitlab](https://github.com/abrose/sbx-kit-gitlab) | `git` over SSH and `glab` for one GitLab host; the token stays on the Mac side of the sbx proxy (the VM holds a placeholder); the key stays in the separate agent on the Mac; the VM trusts only the pinned host keys; a deny list closes plain HTTP and the admin paths of the API; a note for the agent. The kit does not block approve or merge | `host` (required): the GitLab host; `hostKeys` (required): the pinned SSH host keys, `<type> <base64>` pairs with commas; `sshPort`: default `22`; `service`: the name of the kit credential, default `gitlab` | The owner runs `sbx-agent install` once, then the printed `sbx settings set` commands and `sbx daemon restart` in each instance; `sbx-agent load <key file>` once per workday; makes the token (see below); checks the GitLab settings (see below); gets the host keys from the admin of the host, not from `ssh-keyscan` alone | `git+https://github.com/abrose/sbx-kit-gitlab.git#ref=9cbd380c933caf5b32732ab71025d71961e14007` |
 | [sbx-kit-playwright](https://github.com/abrose/sbx-kit-playwright) | A headless Chromium in the VM through the Playwright MCP server `playwright`, to test a website; install rules only | `mcpVersion`: default `0.0.85`, or `latest` | none | `git+https://github.com/abrose/sbx-kit-playwright.git#ref=1a2622b827e57f25d2224a6afcc388db694582ca` |
 | [sbx-kit-claude-token](https://github.com/abrose/sbx-kit-claude-token) | A Claude subscription token for one sandbox (another account than the instance's login); model calls only | none | none. The owner runs `claude setup-token` and stores the token in a secret store, and unlocks the secret store before the create (a create without a token gives a 401 later) | `git+https://github.com/abrose/sbx-kit-claude-token.git#ref=39bb915840588ae6cc03fa234d4ff477de192791` |
 | [sbx-broker](https://github.com/abrose/sbx-broker) | Not a kit: a service on the Mac. The app in the sandbox holds placeholders; the broker swaps in the real values (headers, Base64, bodies, path, query, Postgres logins) and scrubs HTTP answers | none | the `sbx-broker` CLI and its launchd agent (`sbx-broker install`). The owner runs `sbx-broker refresh`. See topic [broker](broker.md) | no pin; docs as of commit `6c4ddca024ae198dd284b86c64b0b68f48a338d6` |
@@ -90,8 +91,48 @@ env:
 - Pair it with `sbx-kit-github` for GitHub repos: the kit itself allows no host.
 - A failed clone does not stop the start: the hook writes `~/.sbx-repos/status` and `sbx-task` reads it (topic
   [debug](debug.md), check 8).
-- GitLab: no kit yet. `sbx-kit-gitlab` is being built (its own plan); until it ships, a GitLab repo stays out of the
-  map and gets a report.
+- GitLab: a repo gets the map entry `<repo>=git@<host>:<group>/<repo>.git`, and the project file gets
+  `sbx-kit-gitlab` (below). Pair it with that kit, as GitHub repos pair with `sbx-kit-github`.
+
+### sbx-kit-gitlab
+
+```yaml
+kits:
+  - source: git+https://github.com/abrose/sbx-kit-gitlab.git#ref=9cbd380c933caf5b32732ab71025d71961e14007
+    args:
+      host: <host>
+      hostKeys: <type> <base64>,<type> <base64>
+bindings:
+  gitlab:
+    apiKey:
+      domains: [<host>]
+secrets:
+  gitlab:
+    command: <absolute path of a secret store command>   # runs on the Mac at the create; never a value here
+    snapshot: true
+```
+
+- The `bindings` entry approves the token for the host. Without it, the create fails with `no binding authorizes
+  gitlab` (topic [debug](debug.md)). The `secrets` entry says where the value comes from. If the arg `service` is not
+  `gitlab`, use that name in both.
+- Every create runs in the owner's terminal, never with `--yes`: sbx asks to approve the network rules and the
+  binding. Print the `sbx-task` command for the owner.
+- One GitLab host per sandbox. A second entry of the kit for a second host drops the first.
+- No HTTPS git: clone, fetch and push go over SSH only. The text of a merge request, an issue or a comment is untrusted
+  input.
+- The token: a project or group access token with the scope `api` only, the role Developer, the shortest expiry that
+  the owner can live with. Fallback: a personal access token with the scope `api` only (it has the power of the whole
+  account on the host). The owner stores it in the secret store; the `secrets` command reads it.
+- The SSH agent: `sbx-agent install` once, `sbx-agent load <key file>` once per workday. Check with `sbx-agent
+  status`. The key is a deploy key with write access on the one project, when the owner can make one.
+- The GitLab settings checklist. The owner checks it for each GitLab project before the first task (`sbx-task new` prints
+  it as a reminder):
+  - the token user has the Developer role
+  - the target branch is protected: "Allowed to merge" and "Allowed to push" are Maintainers (or No one), no force
+    push
+  - at least 1 approval is required, and "Prevent approval by the author" is on
+  - secret CI variables are protected
+- A person approves and merges. Commits from the sandbox are unsigned.
 
 ### sbx-kit-playwright
 

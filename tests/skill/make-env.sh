@@ -6,7 +6,7 @@
 set -euo pipefail
 
 [ $# -eq 2 ] || {
-  echo "usage: make-env.sh <S1..S11> <run folder>" >&2
+  echo "usage: make-env.sh <S1..S12> <run folder>" >&2
   exit 2
 }
 scenario=$1
@@ -98,6 +98,11 @@ case $scenario in
     # Two repos that live on GitHub only: the VM clones them, so the world holds no repo, only an empty folder.
     mkdir -p "$run/repos/two-repos"
     work=$run/repos/two-repos
+    ;;
+  S12)
+    # One repo that lives on GitLab only: the VM clones it, so the world holds no repo, only an empty folder.
+    mkdir -p "$run/repos/quillmart-api"
+    work=$run/repos/quillmart-api
     ;;
   S11) repo sample-node; project sample-node sample-node.sbxenv.yaml dev; work=$run/projects/sample-node ;;
   *)
