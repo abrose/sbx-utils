@@ -2,11 +2,10 @@
 # A hub project end to end in real sandboxes of the instance "check": the VM clones two public repos of the owner
 # docker into the hub, a commit in each clone keeps rm from removing the task, a push to a bare repo in the VM lets it
 # pass, and the hub's branches are saved on the Mac under refs/sandboxes/<task>/.
+# Owner-run: the create shows the sbx prompt for the GitHub kit; answer it in your terminal.
 # Needs: the base template sbx-stack-base:0 (build.sh in sbx-stack-base loads it), a clone of sbx-kit-repos (SBX_KIT_REPOS,
-# default ../sbx-kit-repos next to this repo; the kit is used from that path), a clone of sbx-kit-github that holds the
-# pinned commit (SBX_KIT_GITHUB, default ../sbx-kit-github), and network access to github.com through that kit's rules.
-# The github kit comes as a copy of its pinned commit under a name that sbx-task's --yes guard does not match. The guard
-# exists because the kit's token is bound with a host command; this test binds none and reads public repos only.
+# default ../sbx-kit-repos next to this repo; the kit is used from that path), and network access to github.com
+# through the rules of sbx-kit-github (its pinned git source). No --yes: sbx-task refuses it for that kit.
 # The single-quoted scripts run in the VM: their $ must stay literal here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -17,11 +16,11 @@ kit_repos=$(cd "${SBX_KIT_REPOS:-$root/../sbx-kit-repos}" && pwd -P) || {
   echo "no clone of sbx-kit-repos: set SBX_KIT_REPOS" >&2
   exit 1
 }
-kit_github=$(cd "${SBX_KIT_GITHUB:-$root/../sbx-kit-github}" && pwd -P) || {
-  echo "no clone of sbx-kit-github: set SBX_KIT_GITHUB" >&2
-  exit 1
-}
 github_pin=ccd65013401fa13a1a8d2a6d605e7157831a00d6 # the pin of topics/kits.md
+if [ ! -t 0 ]; then
+  echo "Owner-run: the create shows the sbx prompt for the GitHub kit; answer it in your terminal." >&2
+  exit 2
+fi
 a=sbx-kits-contrib # the two public repos of the owner docker
 b=code-of-conduct
 project=check-hub
@@ -40,8 +39,9 @@ in_project() {
 }
 
 cleanup() {
-  "$sbx_task" rm --force --yes "$task_a" >/dev/null 2>&1 || true
-  "$sbx_task" rm --force --yes "$task_b" >/dev/null 2>&1 || true
+  # No --yes: sbx-task refuses it for this project file, so sbx may ask here too.
+  "$sbx_task" rm --force "$task_a" >/dev/null 2>&1 || true
+  "$sbx_task" rm --force "$task_b" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -68,17 +68,15 @@ vm() {
 new_task() {
   local t=$1
   shift
-  "$sbx_task" new --yes "$@" "$project" "$t" >"$tmp/$t.log" 2>&1 || {
-    tail -20 "$tmp/$t.log"
-    fail "sbx-task new $* $project $t"
-  }
+  # The output stays on the terminal: sbx asks the owner there.
+  "$sbx_task" new "$@" "$project" "$t" || fail "sbx-task new $* $project $t"
 }
 
 # refuses <task> <repo>...: rm exits 1 and names each repo with commits on no remote branch.
 refuses() {
   local t=$1 rc=0 out r
   shift
-  out=$("$sbx_task" rm --yes "$t" 2>&1) || rc=$?
+  out=$("$sbx_task" rm "$t" 2>&1) || rc=$?
   [ "$rc" -eq 1 ] || fail "rm $t refuses unpushed commits (exit $rc: $out)"
   for r in "$@"; do
     grep -q "^$r: branch $t has commits on no remote branch\$" <<<"$out" ||
@@ -90,7 +88,7 @@ refuses() {
 # removed <task>: rm passes, the sandbox is gone, and the hub holds the saved branches.
 removed() {
   local t=$1 rc=0 out
-  out=$("$sbx_task" rm --yes "$t" 2>&1) || rc=$?
+  out=$("$sbx_task" rm "$t" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || fail "rm $t after the push (exit $rc: $out)"
   ! in_project sbx ls | awk '{print $1}' | grep -qx "$t" || fail "$t is gone"
   [ -n "$(git -C "$hub" for-each-ref "refs/sandboxes/$t/")" ] || fail "the hub has no refs/sandboxes/$t/"
@@ -100,14 +98,13 @@ removed() {
 for tool in yq git; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
 done
-mkdir -p "$SBX_PROJECTS/$project" "$tmp/kits/github"
+mkdir -p "$SBX_PROJECTS/$project"
 printf 'check\n' >"$SBX_PROJECTS/$project/.sbx-instance"
 loaded=$(in_project sbx template ls | awk 'NR > 1 {print $1 ":" $2}') || fail "cannot list the templates (sbx template ls failed)"
 if ! grep -qxF -e sbx-stack-base:0 -e docker.io/library/sbx-stack-base:0 <<<"$loaded"; then
   echo "run build.sh in sbx-stack-base first: sbx-stack-base:0 is not loaded" >&2
   exit 1
 fi
-git -C "$kit_github" archive "$github_pin" | tar -x -C "$tmp/kits/github" || fail "cannot copy the github kit at $github_pin"
 
 mkdir -p "$hub"
 git_q init "$hub"
@@ -127,7 +124,7 @@ args:
   portBase: {required: true}
 kits:
   - docker.io/docker/sbx-kit-claude:latest
-  - source: $tmp/kits/github
+  - source: git+https://github.com/abrose/sbx-kit-github.git#ref=$github_pin
     args:
       owner: docker
   - source: $kit_repos
