@@ -198,6 +198,10 @@ guard_yes() {
     die "$1 names sbx-kit-github, whose token comes from a host command: run sbx-task without --yes in a terminal," \
       "so sbx asks the owner"
   fi
+  if names_gitlab "$1"; then
+    die "$1 names sbx-kit-gitlab, whose token comes from a host command: run sbx-task without --yes in a terminal," \
+      "so sbx asks the owner"
+  fi
 }
 
 # check_workspace <project file> <project>: refuses a workspace that is the project folder, below it or above it (the
@@ -426,16 +430,17 @@ cmd_run() {
       die "$file names sbx-kit-repos, but the record of $task names no clone-mode hub;" \
         "remove the task (sbx-task rm $task) and create it again"
     hub_checks "$file" "$REPO"
-    if ! repos_ready; then
-      psbx "$PROJECT" stop "$task" || die "cannot stop $task (sbx stop failed); run 'sbx-task run $task' again"
-      repos_ready || repos_not_ready " after a restart"
-    fi
   elif [ "$MODE" = clone ] && [ -n "$REPO" ]; then
     repo_scan "$REPO" || exit 1
   fi
+  # The SSH check comes before repos_ready: its sbx exec starts a stopped sandbox, and a refusal must have no side effect.
   if needs_ssh "$file" "$map"; then
     instance_here "$PROJECT"
     ssh_ready "$PROJECT"
+  fi
+  if [ "$hub" -eq 1 ] && ! repos_ready; then
+    psbx "$PROJECT" stop "$task" || die "cannot stop $task (sbx stop failed); run 'sbx-task run $task' again"
+    repos_ready || repos_not_ready " after a restart"
   fi
   env_args
   cd "$(project_dir "$PROJECT")"

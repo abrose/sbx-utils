@@ -49,10 +49,16 @@ ssh_ready() {
   [ "$fwd" = true ] ||
     die "the sbx instance $instance does not forward an SSH agent, and $1 needs one: the owner runs" \
       "'sbx-agent install' and the commands it prints"
+  [ -n "$sock" ] ||
+    die "the sbx instance $instance has no ssh.agentSocketPath set: the owner runs 'sbx-agent install'" \
+      "and the commands it prints"
   out=$(SSH_AUTH_SOCK=$sock ssh-add -L 2>/dev/null) || rc=$?
   [ "$rc" -le 1 ] || die "the SSH agent for sbx is not running ($sock): run sbx-agent install"
   [ "$rc" -eq 0 ] && { read -r n && read -r _; } < <(key_summary <<<"$out") && [ "$n" -gt 0 ] ||
     die "the SSH agent for sbx holds no key: run sbx-agent load"
+  [ "$sock" = "$(agent_socket)" ] ||
+    echo "sbx-task: the sbx instance $instance forwards $sock, not the socket of sbx-agent ($(agent_socket)); the VM can" \
+      "sign with every key in that agent: the owner runs 'sbx settings set ssh.agentSocketPath $(agent_socket)'" >&2
   [ "$n" -le 1 ] ||
     echo "sbx-task: the SSH agent for sbx holds $n keys, and the VM can sign with each; 'sbx-agent load' leaves one" >&2
 }

@@ -36,7 +36,7 @@ setup() {
   unset STUB_EXEC_OUT STUB_EXEC_RC STUB_EXEC_DIR STUB_CREATE_RC STUB_RM_RC STUB_SAVE_RC STUB_WHICH_RC
   unset STUB_SSH_ADD_OUT STUB_SSH_ADD_RC
   export STUB_SETTINGS=$tmp/settings STUB_SSH_ADD_LOG=$tmp/ssh-add.log
-  agent_sock=$tmp/agent.sock
+  agent_sock=$SBX_STACK_STATE/ssh-agent.sock
   printf 'ssh.agentForwardingEnabled true\nssh.agentSocketPath %s\n' "$agent_sock" >"$STUB_SETTINGS"
   : >"$STUB_SSH_ADD_LOG"
   : >"$STUB_LOG"
@@ -1228,6 +1228,15 @@ test_new_yes_refuses_github_kit() {
   assert_log_lacks "^env rm"
 }
 
+test_new_yes_refuses_gitlab_kit() {
+  local rc=0 err
+  host_project $'kits:\n  - git+https://github.com/abrose/sbx-kit-gitlab.git#ref=abc'
+  err=$("$sbx_task" new --yes host t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"names sbx-kit-gitlab"*) ;; *) fail "stderr: $err" ;; esac
+  assert_log_lacks "^env create"
+}
+
 test_rm_shared_unchanged() {
   local rc=0 out
   clone_project "../../clone-repo"
@@ -1614,6 +1623,45 @@ test_run_gitlab_refuses_without_key() {
   export STUB_SSH_ADD_RC=0
   "$sbx_task" run t1 2>/dev/null
   assert_log_has "env run $(targs t1) $SBX_PROJECTS/gl/sbxenv.yaml"
+}
+
+test_run_hub_ssh_refusal_starts_no_sandbox() {
+  local rc=0 err
+  export STUB_EXEC_OUT=ok
+  yq -i '.kits[1].args.map = "alpha=git@gitlab.example.com:group/alpha.git"' "$hub_file"
+  export STUB_SSH_ADD_OUT=$key1
+  "$sbx_task" new hub t1 2>/dev/null
+  export STUB_SSH_ADD_RC=1 STUB_EXEC_OUT=
+  : >"$STUB_LOG"
+  err=$("$sbx_task" run t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the SSH agent for sbx holds no key: run sbx-agent load" "$err"
+  assert_log_lacks "^exec"
+  assert_log_lacks "^stop"
+  assert_log_lacks "^env run"
+}
+
+test_ssh_warns_when_instance_socket_differs() {
+  local err other=$tmp/other.sock mine=$SBX_STACK_STATE/ssh-agent.sock
+  gitlab_project
+  printf 'ssh.agentForwardingEnabled true\nssh.agentSocketPath %s\n' "$other" >"$STUB_SETTINGS"
+  export STUB_SSH_ADD_OUT=$key1
+  err=$("$sbx_task" new gl t1 2>&1)
+  case $err in
+    *"sbx-task: the sbx instance check forwards $other, not the socket of sbx-agent ($mine);"*"sbx settings set ssh.agentSocketPath $mine"*) ;;
+    *) fail "stderr: $err" ;;
+  esac
+  assert_log_has "env create $(targs t1) $SBX_PROJECTS/gl/sbxenv.yaml"
+  assert_log_lacks "settings set"
+}
+
+test_ssh_empty_socket_setting_message() {
+  local rc=0 err
+  gitlab_project
+  printf 'ssh.agentForwardingEnabled true\nssh.agentSocketPath \n' >"$STUB_SETTINGS"
+  err=$("$sbx_task" new gl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the sbx instance check has no ssh.agentSocketPath set: the owner runs 'sbx-agent install' and the commands it prints" "$err"
 }
 
 test_ssh_ready_uses_instance_socket() {
