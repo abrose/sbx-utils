@@ -4,7 +4,7 @@
 `sbx` call in the project folder, and gives each task a block of 10 Mac ports.
 
 ```text
-sbx-task new [--yes] <project> <task> [branch]
+sbx-task new [--yes] [--repos <repo>[,<repo>...]] [--base <ref>] <project> <task> [branch]
 sbx-task run <task>
 sbx-task ls
 sbx-task rm [--force] [--yes] <task>
@@ -52,6 +52,28 @@ A request such as "three tasks for these tickets" becomes one task per item.
 5. **Ports:** `sbx-task ls` prints `<task> <project> <branch> <portBase>`. A project port `portN` is
    `portBase + N` on the Mac: `http://localhost:<portBase>` for `port0`.
 
+## Tasks of a hub project
+
+A project with `sbx-kit-repos` ([setup](setup.md), "A project with several repos: the hub"). Each task works on its
+own clones, in the VM, in the hub folder.
+
+- **The set.** `--repos a,b` picks the repos of this task; without it the task takes `args.repos.default` of the
+  project file. `--repos ""` is an empty set. Each name must be in the map of the project file. `sbx-task ls` shows
+  the set of each task. `--repos` and `--base` are refused for a project without the kit.
+- **The base.** `--base <ref>` is the ref that a new task branch starts from. Without it: the default branch of
+  origin. If the task branch already exists on origin, the task continues it and `--base` does nothing.
+- **An existing clone stays as it is.** The hook clones a repo only when its folder is missing. A restart does not fetch
+  or reset: the agent's work stays.
+- **After `new` and `run`,** `sbx-task` reads the hook's status file. Anything but `ok` stops it with the failed repos
+  and steps ([debug](debug.md), check 8). `run` restarts the sandbox once, then stops.
+- **Reading the code on the Mac:** the files are in the VM only (topic [pushback](pushback.md)). The owner opens a
+  new pane or terminal tab in the project folder and runs `sbx exec -it <task> nvim`. A shell: `sbx exec -it <task> zsh`.
+- **Push and requests:** the agent pushes the task branch from the VM (`git push -u origin <branch>`; a new task branch
+  has no upstream) and opens pull requests with `gh` (`sbx-kit-github`). A GitLab repo is not supported yet:
+  `sbx-kit-gitlab` is being built (its own plan).
+- **Hub changes** (the agent's commits to the hub itself) come back only through `rm`: it fetches the hub's branches
+  into `refs/sandboxes/<task>/` of the hub. The owner merges them by hand, if wanted.
+
 ## Task care
 
 - **List:** `sbx-task ls`.
@@ -62,6 +84,10 @@ A request such as "three tasks for these tickets" becomes one task per item.
   - `dirty tree`, `stash`, `detached HEAD not on a remote branch`, `git status failed`
   - `branch <branch> has commits on no remote branch`, `branch <branch> could not be checked`
 
+  A branch counts as unpushed only when it holds a commit that no remote-tracking branch holds. A branch with no
+  upstream but with every commit on a remote branch passes: the hook creates the task branch in each repo of the set,
+  also in a repo the agent only read, and that branch has no commit of its own. The rule applies to every task.
+
   Then the work gets pushed in that task's session, and the owner runs `rm` again. `sbx-task rm --force` skips the
   check and the work is lost: name it only after the owner says the work may go, and the owner runs it in their
   terminal. It is never a way around a prompt or a missing terminal.
@@ -69,6 +95,8 @@ A request such as "three tasks for these tickets" becomes one task per item.
   repo on the Mac, under `refs/sandboxes/<task>/`, so a commit or an unpushed branch does not block it. For the repo
   at the workspace root the check then reports only what a fetch cannot save: `dirty tree`, `stash`,
   `detached HEAD not on a branch`, `git status failed`. Repos below the workspace root keep the full check above.
+  In a hub project the workspace root is the hub, and each cloned repo is one folder below it: the clones get the full
+  check, with the push rule above.
   `rm --force` also skips the fetch: the branches in the VM are lost.
   - **Get a branch back** after `rm`. These refs do not show in `git branch -a`;
     `git -C <repo> for-each-ref refs/sandboxes/<task>/` lists them. The owner runs, in the repo on the Mac,

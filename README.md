@@ -10,6 +10,7 @@ starts, attaches to and removes one sandbox per task of a project.
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `bin/sbx-report-check` | The report check: prints the project words a report still holds |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
+| `lib/hub.sh` | The hub checks (`hub_check`, the repo map and set) and the scan of a one-repo clone-mode project (`repo_scan`) |
 | `lib/paths.sh` | Path helpers: `stack_state`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
 | `lib/public-words.txt` | Public technology names that `sbx-report-check` lets pass as parts of project words |
 | `install.sh` | The installer: checks the prerequisites, links the tools and the skill |
@@ -18,7 +19,9 @@ starts, attaches to and removes one sandbox per task of a project.
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
 | `tests/sbx-report-check.sh` | Offline tests of `sbx-report-check`, in a temp HOME |
 | `tests/stub/sbx`, `tests/stub/sbx-instance` | The stubs of `sbx` and `sbx-instance` the tests put on the path |
+| `tests/hub.sh` | Offline tests of the hub checks and the repo scan |
 | `tests/e2e.sh` | End-to-end test against real sandboxes |
+| `tests/e2e-hub.sh` | End-to-end test of a hub project against real sandboxes (public repos of `docker`) |
 | `tests/skill/` | Scenarios for the skill with fresh agents: `scenarios.md`, `results.md`, the world builder `make-env.sh`, its stubs, samples and fixtures |
 | `examples/hello/sbxenv.yaml` | A small project file |
 
@@ -44,7 +47,7 @@ A file or link of another install at a target path is refused and left as it is.
 ## Start a task
 
 ```bash
-sbx-task new <project> <task> [branch]     # reads $SBX_PROJECTS/<project>/sbxenv.yaml, records the instance
+sbx-task new [--repos a,b] [--base <ref>] <project> <task> [branch]   # reads $SBX_PROJECTS/<project>/sbxenv.yaml, records the instance
 sbx-task run <task>                        # attach to the agent
 sbx-task ls
 sbx-task rm <task>                         # refuses while the workspace has unpushed work
@@ -85,6 +88,41 @@ later does not make `rm` fetch from a repo whose config the VM of a shared task 
 refuses `new` (and `rm` of an older record). In isolated mode `new` refuses a task name whose branches are still saved
 under `refs/sandboxes/<task>/` in the repo: the fetch of the new task would overwrite them, and these refs have no
 reflog. Push or delete them, or pick another name.
+
+### Hub projects: several repos in one project
+
+A project file whose `kits` name `sbx-kit-repos` is a hub project: its workspace is the hub, a git repo of its own on
+the Mac (`workspace: {path: <hub>, clone: true}`), and the kit clones each repo of the task from its origin into the
+hub folder in the VM, on the task branch. The map of origin URLs is the kit arg `map`
+(`name=https://<host>/<path>[,name=...]`; no credential, no user on an `https` URL, no `<word>::`, no other scheme).
+The project file needs the args `repos` and `base` and the `env` lines `TASK`, `TASK_BRANCH`, `TASK_BASE` and
+`TASK_REPOS` (skeleton: `skill/sbx-utils/templates/hub-sbxenv.yaml`).
+
+- `new --repos a,b` sets the repos of this task (default: `args.repos.default`; `""` for none). Each name needs a map
+  entry. `--base <ref>` is the ref that a new task branch starts from (default: the default branch of origin). Both
+  are refused for a project without the kit. `ls` shows the set.
+- **The hub checks**, at `new` and at `run`: the VM can read all of the hub, `.git` included, so the hub is a plain git
+  repo (own top level, `.git` a folder) with no untracked or ignored file, no change not committed, no stash, no
+  submodule, no `.gitleaksignore`, no user or password in a git config URL and no `extensions.worktreeConfig`; and
+  `gitleaks` finds nothing in the work tree, in the files of `.git` and in the full history (every ref, the reflog
+  included). A refusal names the cause and the fix. If a secret ever sat in the hub, rotate it and start a fresh hub:
+  a rewritten history leaves the old objects readable. An empty hub with one commit works.
+- **The start hook** of the kit writes `~/.sbx-repos/status` in the VM; it never fails the start. `new` and `run` read
+  it and stop with the failed repos and steps when it is not `ok`. The sandbox stays; `run` restarts it once, then
+  stops. The hook skips a repo whose folder exists, so a restart never touches the agent's work.
+- **`rm`** fetches the hub's branches into `refs/sandboxes/<task>/` of the hub, then checks the clones in the VM. A
+  branch is unpushed when it holds a commit that no remote-tracking branch holds, not when it merely has no upstream:
+  the hook creates the task branch in every repo of the set, also in a repo the agent only reads. This rule applies to
+  every task.
+- **`template`** saves a template with an empty repo set, so its disk holds no clone.
+- **A GitLab repo** has no kit yet (`sbx-kit-gitlab` has its own plan); until it ships, it stays out of the map.
+
+A one-repo project in clone mode (no map) gets a different check, because the VM reads every file of the repo, the
+untracked and ignored ones too, while build output such as `node_modules/` is harmless. `new` and `run` scan the repo
+with `gitleaks`: a secret in an untracked or an ignored file refuses; a secret in a tracked file refuses unless the
+file is committed byte for byte (a filter such as git-crypt or LFS keeps another file on disk than in git); a tracked
+`.gitleaksignore` whose entries are plain and name committed files is allowed. A `.env*` file that is untracked or
+ignored prints a warning: gitleaks misses a plain `DB_PASSWORD=...`.
 
 `new` refuses a project file whose `workspace` (a string, or `workspace.path`) is the project folder, below it or above
 it; keep repos outside the project folder.
@@ -167,7 +205,7 @@ back as a sanitized report.
 | `skill/sbx-utils/topics/pushback.md` | The answers when the owner asks to skip a rule |
 | `skill/sbx-utils/topics/debug.md` | The debug checks, in order |
 | `skill/sbx-utils/topics/report.md` | The sanitized report and `sbx-report-check` |
-| `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml`, of an sbx-broker namespace file and of a report |
+| `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml`, of a hub project file (`hub-sbxenv.yaml`), of an sbx-broker namespace file and of a report |
 
 `install.sh --skills <claude config folder>` links the folder into `<claude config folder>/skills/sbx-utils`. To
 update it, run `git pull` in the clone. When a kit or sbx-broker gets a new capability, the same change updates
@@ -177,13 +215,16 @@ update it, run `git pull` in the clone. When a kit or sbx-broker gets a new capa
 
 ```bash
 bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
+bash tests/hub.sh         # offline: the hub checks and the repo scan
 bash tests/sbx-report-check.sh
 bash tests/install.sh
 shellcheck -x install.sh bin/* lib/*.sh tests/*.sh tests/stub/* tests/skill/make-env.sh tests/skill/stub/*
 ```
 
 `tests/e2e.sh` creates real sandboxes. Run it only on purpose. It needs the base template that `examples/hello` names
-(`build.sh` in `sbx-stack-base` loads it).
+(`build.sh` in `sbx-stack-base` loads it). `tests/e2e-hub.sh` does the same for a hub project: it needs the base
+template `sbx-stack-base:0`, the kit `sbx-kit-repos` in a clone (`SBX_KIT_REPOS`, default `../sbx-kit-repos` next to
+this repo), network access to github.com, and the sbx instance `check`; it clones two public repos of `docker`.
 
 `tests/skill/` tests the skill with fresh agents: `scenarios.md` names each scenario and its pass rule, `make-env.sh`
 builds the world of one run (a fake HOME, a projects root, the sample repos, the stubs of `tests/skill/stub` first in

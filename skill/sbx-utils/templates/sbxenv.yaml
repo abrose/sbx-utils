@@ -14,12 +14,14 @@ kits:
   # The skill adds one entry per layer, pinned, from topics/kits.md:
   # - git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<sha>
 # The skill fills the repo path: a plain path, relative to this file or absolute, outside the project folder.
-# Isolated mode (the default) is for a project with ONE repo: the VM works on a clone.
+# Isolated mode (the default) with ONE repo: the VM works on a clone. The VM can read every file of the repo, also the
+# untracked and ignored ones, so sbx-task new and run scan them for secrets and warn about .env* files (topics/setup.md).
+# Several repos: use the hub template (templates/hub-sbxenv.yaml) instead of this file.
 workspace:
   path: <path of the repo>
   clone: true
-# Shared mode: the VM and the Mac use one folder. For several repos, on the folder that holds them. Only after the
-# skill names its risk (topics/setup.md); when the owner wants isolation for several repos, a report instead.
+# Shared mode: the VM and the Mac use one folder (a repo, or a folder that holds several). Only after the skill names
+# its risk (topics/setup.md): the VM writes files that the Mac later runs.
 # workspace: <path of the repo>
 env:
   TASK: ${{ env.args.task }}

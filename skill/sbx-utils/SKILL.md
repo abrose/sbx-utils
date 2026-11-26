@@ -47,16 +47,17 @@ it in a setup script"): topic [pushback](topics/pushback.md).
 | Job | When | Topic |
 |---|---|---|
 | Check the Mac | First step of every setup; a tool or the base template is missing | [setup](topics/setup.md) |
-| Set up a project | A project gets sbx for the first time | [setup](topics/setup.md) |
+| Set up a project | A project gets sbx for the first time; several repos get a hub | [setup](topics/setup.md) |
 | Add a layer | A project needs a new kit (a language, Docker, GitHub, a browser) | [tasks](topics/tasks.md) |
-| Parallel tasks | "Start three tasks for these tickets" | [tasks](topics/tasks.md) |
+| Parallel tasks | "Start three tasks for these tickets"; a task with its own repo set (`--repos`, `--base`) | [tasks](topics/tasks.md) |
 | Task care | List, attach, remove a task; `new` warns about an old base | [tasks](topics/tasks.md) |
-| Debug | Something fails in sbx, a kit, sbx-broker or `sbx-task` | [debug](topics/debug.md) |
+| Debug | Something fails in sbx, a kit, sbx-broker or `sbx-task`; a hub or repo check refuses | [debug](topics/debug.md) |
 | Update | The kit catalog has a new pin or a new kit | [tasks](topics/tasks.md) |
 
 Reference topics: [kits](topics/kits.md) (the catalog, the only source of kits), [broker](topics/broker.md)
 (sbx-broker namespaces), [report](topics/report.md) (the sanitized report: a missing kit, a bug in a kit, sbx-broker
-or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [namespace.yaml](templates/namespace.yaml),
+or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [hub-sbxenv.yaml](templates/hub-sbxenv.yaml),
+[namespace.yaml](templates/namespace.yaml),
 [report.md](templates/report.md).
 
 ## Quick facts

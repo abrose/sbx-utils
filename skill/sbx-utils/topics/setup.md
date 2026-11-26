@@ -28,13 +28,15 @@ Ask the owner, one question at a time:
 1. **The project name.** It becomes the folder name: lower case letters, digits and `-`, starting with a letter or a
    digit, at most 37 characters (the template task `<project>-tpl` must fit in 41).
 2. **The instance.** A name from `sbx-instance list`.
-3. **The repos.** Their paths on the Mac. A project file has one workspace: one repo, or a folder that holds the
-   repos (the unpushed-work check of `sbx-task rm` looks two folders deep).
+3. **The repos.** One repo: its path on the Mac. Several repos: the origin URL of each (the VM clones them; see
+   "A project with several repos: the hub"). A repo on GitHub gets a map entry. A GitLab repo gets none: report it
+   instead of writing a map entry ([report](report.md)), and say "sbx-kit-gitlab is being built (its own plan); until
+   it ships, a GitLab repo stays out of the map".
 4. **The language stack and the layers.** Node, Docker, GitHub, a browser for website tests, a Claude account of its
    own. Each layer must be a row of [kits](kits.md).
-5. **The workspace mode.** Isolated is the default for a project with one repo. Several repos: shared mode on the
-   folder that holds them, after you name its risk (below); when the owner wants isolation for several repos, write
-   a report ([report](report.md)) as for a missing kit.
+5. **The workspace mode.** Isolated is the default, for one repo and for several. Several repos: isolated mode on a
+   hub (below), unless the owner needs the Mac to run the code (for example game development). Then shared mode on
+   the folder that holds the repos, after you name its risk (below).
 6. **Secrets and their source commands.** The name of each secret and the command that prints it on the Mac
    (`gopass show -o <path>`, `op read <ref>`, `security find-generic-password -w ...`). Never the value.
 7. **Where each secret goes.** A secret that a kit row of [kits](kits.md) covers (the GitHub token, a Claude token)
@@ -59,6 +61,8 @@ lines or network rules into the project file or its `setup/` scripts in place of
 
 <repo>/                         # where the owner keeps it; never below the project folder
 └── .sbx-broker                 # only with sbx-broker: the namespace name, written by sbx-broker init
+
+<hub>/                          # only a hub project: a git repo of its own, outside the project folder and every repo
 ```
 
 - The projects root and the project folder are not inside a repo, a workspace or the folder of the sbx repo clones.
@@ -75,16 +79,77 @@ lines or network rules into the project file or its `setup/` scripts in place of
 | **Isolated** (default) | `workspace: { path: ..., clone: true }` | only the VM | full |
 | **Shared** | `workspace: <host repo path>` | the VM and the Mac (for example game development) | **less isolated**: the VM writes files that the Mac later runs (package scripts, git hooks, build files). The owner accepts this per project. The skill names the risk when a project picks this mode |
 
-- Isolated mode (`clone: true`) is for a project with **one** repo. A project with several repos uses shared mode on
-  the folder that holds them, after you name the risk above, or gets a report when the owner wants isolation.
+- Isolated mode (`clone: true`) works for **one** repo (the repo is the workspace) and for **several** repos (a hub is
+  the workspace, see "A project with several repos: the hub"). Shared mode on a folder of repos stays for the owner
+  who needs the Mac to run the code, after you name the risk above.
 - In isolated mode the work lives in the VM, and sbx adds a remote `sandbox-<task>` to the repo on the Mac while the
   task lives. `sbx-task rm` first fetches the VM's branches from it into `refs/sandboxes/<task>/` of that repo; the
   owner gets a branch back from there (see [tasks](tasks.md), "Remove in isolated mode").
 
+### A project with several repos: the hub
+
+Isolated mode on a hub is the default for several repos. The workspace is the hub: a small git repo on the Mac. The
+VM clones each repo of the task from its origin into the hub folder, on the task branch. The kit
+`sbx-kit-repos` ([kits](kits.md)) does the clones at each start. The repos never touch the Mac.
+
+```text
+<hub>/                       # a git repo of its own, outside the project folder and outside every repo
+├── CLAUDE.md                # optional: project context for the agent
+├── files/<repo>/...         # optional: files copied into each clone of <repo> (placeholders only)
+└── setup/<repo>.sh          # optional: a setup step for <repo>, run in the VM after the copy
+```
+
+**Why the hub has rules.** The VM can read every file of the hub's folder, `.git` included. So the hub holds
+nothing that git does not track, and no secret anywhere in its history. `sbx-task new` and `run` check this and
+refuse with a message; [debug](debug.md), check 8, has each message and its fix. The rules, in plain words:
+
+- Clean: no untracked file, no ignored file, no change not committed.
+- No stash. If a stash may have held a secret, start a fresh hub: a dropped stash stays readable in `.git`.
+- No submodule.
+- `.git` is a plain folder (no linked worktree, no separate git dir).
+- No `.gitleaksignore`.
+- No user or password in any URL of the git config, and no `extensions.worktreeConfig`.
+- `gitleaks` finds nothing in the work tree, in the files of `.git` and in the full history (reflog and replaced
+  commits too). If a secret was ever committed, rotate it and start a fresh hub (`git init`): a rewrite of the
+  history leaves the old objects readable.
+
+**What you propose** (the owner makes the hub and its first commit; you write no file into it):
+
+1. `CLAUDE.md`: project context for the agent. Placeholders only.
+2. `files/<repo>/.env`: the key names of the owner's `.env` (read the keys only, never the values: `grep -o
+   '^[A-Za-z_][A-Za-z0-9_]*=' <file> | sort -u`), each with a placeholder as value. Where the key belongs to a service
+   that goes through sbx-broker, the value is its address and placeholder ([broker](broker.md)). Never a real value.
+3. `setup/<repo>.sh`: the owner's worktree script ported. The port drops every step that copies a real file.
+   The script runs in the VM, as the agent, so it can do no harm to the Mac.
+4. The project file from [the hub template](../templates/hub-sbxenv.yaml): the repo map (`name=<origin URL>`, no
+   credential, no user in an `https` URL), the default set `repos`, and the kits of [kits](kits.md).
+5. A repo on GitLab: no map entry. Report it ([report](report.md)) and say "sbx-kit-gitlab is being built (its own
+   plan); until it ships, a GitLab repo stays out of the map".
+
+Tell the owner: the task works on its own clones in the VM. The agent's commits come back to the Mac only through
+`sbx-task rm` (it fetches the hub's branches into `refs/sandboxes/<task>/`), and the agent pushes the repos from the
+VM. The files of the tasks are not on the Mac (topic [pushback](pushback.md)).
+
+### Isolated mode with one repo: what the VM reads
+
+The VM reads the whole repo, also the untracked and ignored files (sbx clone mode mounts the repo). Build output
+such as `node_modules/` or `target/` is harmless, so the check is not a clean check. `sbx-task new` and `run` run
+`gitleaks` over the repo and refuse in these cases:
+
+- A secret in an untracked or an ignored file.
+- A secret in a tracked file, unless the file is committed byte for byte. A filter such as git-crypt or LFS keeps
+  a different file on disk than in git, so such a file is not "committed" for this check.
+- A `.gitleaksignore` that is not committed as a plain file, or whose entries name a file that is not committed.
+  A committed `.gitleaksignore` with plain entries for committed files is fine.
+
+A `.env*` file among the untracked or ignored files prints a warning: `gitleaks` misses a plain `DB_PASSWORD=...`.
+When that warning shows, tell the owner why (the VM can read that file) and propose a hub: its `files/<repo>/.env`
+holds placeholders only, and the real values go through sbx-broker.
+
 ### 5. Write the files and show each one
 
-1. Write `.sbx-instance`, then `sbxenv.yaml` from [the template](../templates/sbxenv.yaml), with the kit lines of
-   step 2. The only `secrets`, `bindings` and `lifecycle` lines are those of a kit row; a secret command names its
+1. Write `.sbx-instance`, then `sbxenv.yaml` from [the template](../templates/sbxenv.yaml) (a hub project:
+   [the hub template](../templates/hub-sbxenv.yaml)), with the kit lines of step 2. The only `secrets`, `bindings` and `lifecycle` lines are those of a kit row; a secret command names its
    program by its absolute path and never holds a value.
 2. With sbx-broker: the namespace (topic [broker](broker.md)).
 3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle`, or with
@@ -107,18 +172,27 @@ the lines of layers the project does not have.
    cd <repo> && sbx-broker refresh
    ```
 
-4. The first task, which proves the setup, and the project template, in the owner's terminal: "Run this in your
+4. A hub project only: the hub and its first commit, in the owner's terminal, before the first task:
+
+   ```bash
+   git init <hub> && cd <hub> && git add -A && git commit -m "hub: context files"
+   ```
+
+   An empty hub works too (`git commit --allow-empty`). Then `git status --porcelain --ignored` prints nothing.
+5. The first task, which proves the setup, and the project template, in the owner's terminal: "Run this in your
    terminal: sbx asks you to confirm, and `!` in Claude has no terminal." The `sbx secret set` lines only with
-   `sbx-kit-github`, each before the create of its sandbox:
+   `sbx-kit-github`, each before the create of its sandbox. A hub project may add `--repos <repo>,<repo>` (the set of
+   this task; default: `args.repos` of the project file) and `--base <ref>` (the branch that a new task branch starts
+   from; default: the default branch of origin) to `new`:
 
    ```bash
    sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'
-   sbx-task new <project> <task> [branch]
+   sbx-task new [--repos <repo>,<repo>] [--base <ref>] <project> <task> [branch]
    sbx secret set github --sandbox <project>-tpl --command '<absolute path of a secret store command>'
    sbx-task template <project>
    ```
 
-5. The session, in the owner's terminal:
+6. The session, in the owner's terminal:
 
    ```bash
    sbx-task run <task>

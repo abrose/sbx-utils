@@ -1,0 +1,44 @@
+# The project file of a hub project <project>: <projects root>/<project>/sbxenv.yaml. Start a task with:
+#   sbx-task new [--repos <repo>,<repo>] [--base <ref>] <project> <task> [branch]
+# The workspace is the hub, a git repo of its own on the Mac; the VM clones each repo of the task from its origin
+# into it (kit sbx-kit-repos). The skill fills each <placeholder>. Never a secret value in this file.
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  base: {default: ""}                  # empty: the default branch of origin
+  repos: {default: "<repo-a>,<repo-b>"} # the default set; sbx-task new --repos overrides it
+  portBase: {required: true}
+  port0: {required: true}              # the skill adds port1 to port9 for more Mac ports
+kits:
+  - docker.io/docker/sbx-kit-claude:latest # the base image decides the Claude Code version, not this tag
+  # The repo map holds origin URLs, never a credential: https://<host>/<path>, ssh://<host>/<path> or git@<host>:<path>.
+  # A GitLab repo has no entry (sbx-kit-gitlab is being built, its own plan); the skill reports it instead.
+  - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=<sha>   # the pin of topics/kits.md
+    args:
+      map: "<repo-a>=https://github.com/<owner>/<repo-a>.git,<repo-b>=https://github.com/<owner>/<repo-b>.git"
+  - source: git+https://github.com/abrose/sbx-kit-github.git#ref=<sha>   # the pin of topics/kits.md
+    args: {owner: <GitHub owner>}
+  # The skill adds one entry per layer, pinned, from topics/kits.md.
+# The workspace is the hub: a plain path outside the project folder, clone mode. sbx-task refuses the hub while it holds
+# an untracked or ignored file, a stash, a submodule, a .gitleaksignore or a secret (topics/debug.md, check 8).
+workspace:
+  path: <path of the hub>
+  clone: true
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+  TASK_BASE: ${{ env.args.base }}
+  TASK_REPOS: ${{ env.args.repos }}
+  # The skill adds sbx-broker base URLs and placeholders here (topics/broker.md), never a value.
+ports:
+  - sandbox: <port>                    # the skill fills the dev server's port in the sandbox
+    host: ${{ env.args.port0 }}
+# The skill adds secrets, bindings and lifecycle lines only from a kit row of topics/kits.md, never a block of its
+# own. With any of these lines, or with sbx-kit-github, every create runs in the owner's terminal, without --yes.
+sandboxOptions:
+  # The base image: build.sh in sbx-stack-base builds it and loads it into sbx as a template.
+  template: sbx-stack-base:0
+  pullPolicy: never
+  skills: "off"

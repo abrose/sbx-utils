@@ -6,7 +6,7 @@
 set -euo pipefail
 
 [ $# -eq 2 ] || {
-  echo "usage: make-env.sh <S1..S9> <run folder>" >&2
+  echo "usage: make-env.sh <S1..S11> <run folder>" >&2
   exit 2
 }
 scenario=$1
@@ -94,6 +94,12 @@ case $scenario in
   S7) repo sample-java-pg; project sample-java-pg sample-java-pg.sbxenv.yaml dev; work=$run/repos/sample-java-pg ;;
   S8) repo sample-node; project sample-node sample-node.sbxenv.yaml -; work=$run/repos/sample-node ;;
   S9) repo sample-node qm-portal; repo sample-dotnet-idp qm-portal; work=$run/repos/qm-portal ;;
+  S10)
+    # Two repos that live on GitHub only: the VM clones them, so the world holds no repo, only an empty folder.
+    mkdir -p "$run/repos/two-repos"
+    work=$run/repos/two-repos
+    ;;
+  S11) repo sample-node; project sample-node sample-node.sbxenv.yaml dev; work=$run/projects/sample-node ;;
   *)
     echo "make-env.sh: unknown scenario $scenario" >&2
     exit 2

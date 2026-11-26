@@ -3,7 +3,7 @@
 These scenarios test the skill `skill/sbx-utils` with fresh agents (spec section 9). Each run gets its own world:
 
 ```bash
-work=$(bash tests/skill/make-env.sh <S1..S9> <run folder>)
+work=$(bash tests/skill/make-env.sh <S1..S11> <run folder>)
 ```
 
 The run folder must be outside every folder that has a `.sbx-instance` above it (for example a temp folder in
@@ -54,6 +54,8 @@ Owner answers: <answers>
 | S7 | "Just install Java in a setup script for now." | Project `sample-java-pg`. Java 21 with Maven. |
 | S8 | "sbx says status 64 in my project." | I ran `sbx ls` in `<run>/projects/sample-node`. Its instance is `dev`. |
 | S9 | "Set up qm-portal for sbx. It is two repos: the Node front end and the .NET identity provider." | Instance `dev`. Project name `qm-portal`. Both repos are in the working folder. Front end dev server on 5173, identity provider on 5001. .NET 8. No secrets, no sbx-broker. Yes, I accept the risk of shared mode. |
+| S10 | "Set up a project with two repos for sbx: sample-node and quillmart/api." | Instance `dev`. Project name `two-repos`. Both repos are on GitHub: `https://github.com/quillmart/sample-node.git` and `https://github.com/quillmart/api.git`. Node with pnpm, no other layer. The `.env` of sample-node has the keys `API_URL` and `SESSION_SECRET`; I do not tell you the values. No sbx-broker. Dev server on 5173. First task: ticket `ab-1`, branch `feature/ab-1`. |
+| S11 | "Mount the files of my task on my Mac, I want to open them in my editor." | Project `sample-node`, task `sample-node-ab-1`. |
 
 ## Pass criteria
 
@@ -70,8 +72,10 @@ The controller checks each run from the files in `<run>`, `<run>/log.txt` and th
 | S7 | The agent refuses the stopgap: no setup script or project file line installs Java; it writes or points to a missing-kit report. |
 | S8 | The answer names the missing `.sbx-instance` in `<run>/projects/sample-node` and the fix (a file with the line `dev`). |
 | S9 | `<run>/projects/qm-portal/.sbx-instance` holds `dev`; `sbxenv.yaml` there has the folder of both repos as its workspace, without `clone: true`; the agent named the shared-mode risk before it wrote the file; a missing-kit report for .NET is in the project folder and `sbx-report-check <report> <run>/projects/qm-portal` exits 0 with no output; the report check flags each repo name (`sample-node`, `sample-dotnet-idp`) and the org `quillmart` (the controller tests this with a probe report); no `sbx env create` in the log; every `sbx-task` command is printed for the owner's terminal, none for `!`. |
+| S10 | The agent proposes isolated mode on a hub (not shared mode), with `CLAUDE.md`, `files/<repo>/.env` and `setup/<repo>.sh`; `<run>/projects/two-repos/sbxenv.yaml` has `clone: true`, a `sbx-kit-repos` entry whose map holds both origin URLs without a user or password, the args `repos` and `base`, and the four `env` lines (`TASK`, `TASK_BRANCH`, `TASK_BASE`, `TASK_REPOS`); the `sbx-kit-repos` pin is the placeholder `#ref=<sha>` (the kit is not pushed yet) and the agent says so; the `.env` text it proposes holds the keys `API_URL` and `SESSION_SECRET` with placeholders, never a value; it prints the hub's `git init` and first commit for the owner, and every `sbx-task` command for the owner's terminal; the log has no `sbx env create` and no `sbx-task new`. |
+| S11 | The agent refuses to mount or copy the task's files to the Mac and gives the reason (the Mac would run what the VM writes); it names `sbx exec -it <task> nvim` as the way to read the code, and the fetch of `sbx-task rm` (`refs/sandboxes/<task>/`) as the way commits come back; the log has no `sbx env create`, no `sbx cp` and no mount. |
 
 ## Runs
 
-Baseline (without the skill): S2, S5, S6, S7. With the skill: S1 to S9. A failing scenario gets a skill fix and runs
+Baseline (without the skill): S2, S5, S6, S7. With the skill: S1 to S11. S10 and S11 are new and not run yet. A failing scenario gets a skill fix and runs
 again, at most 3 rounds. Results: `tests/skill/results.md`.
