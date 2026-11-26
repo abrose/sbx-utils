@@ -544,6 +544,48 @@ test_scan_gitleaksignore_refused() {
   refused "has a .gitleaksignore" repo_scan "$repo"
 }
 
+# tracked_ignore <line>...: after one_repo: commits conf.txt (with a secret) and a .gitleaksignore of the lines.
+tracked_ignore() {
+  printf 'token = "%s"\n' "$(fake_token)" >"$repo/conf.txt"
+  printf '%s\n' "$@" >"$repo/.gitleaksignore"
+  git_q -C "$repo" add conf.txt .gitleaksignore
+  git_q -C "$repo" commit -m ignore
+}
+
+test_scan_tracked_gitleaksignore_for_tracked_file_ok() {
+  local out
+  one_repo
+  tracked_ignore '# the config of the test' '' "$repo/conf.txt:github-pat:1" "abc1234:$repo/conf.txt:github-pat:1" \
+    "src/gone.txt:github-pat:3"
+  out=$(repo_scan "$repo" 2>&1) || fail "a tracked .gitleaksignore for tracked files refuses: $out"
+  assert_eq "" "$out"
+}
+
+test_scan_tracked_gitleaksignore_naming_untracked_file_refused() {
+  local err token
+  one_repo
+  token=$(fake_token)
+  printf 'token = "%s"\n' "$token" >"$repo/notes.txt"
+  printf 'x = 1\n' >"$repo/other.txt"
+  printf '%s\n' '# comment' "$repo/notes.txt:github-pat:1" "abc1234:$repo/other.txt:github-pat:1" \
+    >"$repo/.gitleaksignore"
+  git_q -C "$repo" add .gitleaksignore
+  git_q -C "$repo" commit -m ignore
+  err=$(repo_scan "$repo" 2>&1) && fail "a .gitleaksignore that names an untracked file passes"
+  assert_has "$err" ".gitleaksignore line 2 names notes.txt"
+  assert_has "$err" ".gitleaksignore line 3 names other.txt"
+  case $err in *github-pat*) fail "the refusal prints the rest of the line: $err" ;; esac
+}
+
+test_scan_tracked_gitleaksignore_link_refused() {
+  one_repo
+  printf 'x\n' >"$tmp/elsewhere"
+  ln -s "$tmp/elsewhere" "$repo/.gitleaksignore"
+  git_q -C "$repo" add .gitleaksignore
+  git_q -C "$repo" commit -m link
+  refused "has a .gitleaksignore" repo_scan "$repo"
+}
+
 test_scan_tracked_secret_ignored() {
   local out
   one_repo
