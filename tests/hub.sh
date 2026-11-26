@@ -381,6 +381,25 @@ test_hub_filter_never_runs() {
   [ ! -e "$tmp/global-ran" ] || fail "the global filter program ran"
 }
 
+# No hook of the hub runs during the check: git status writes the index when the stat data of a tracked file changed,
+# and each index write runs the post-index-change hook, from .git/hooks or from a local core.hooksPath.
+test_hub_hook_never_runs() {
+  hub_repo
+  printf '#!/bin/sh\ntouch %s/hooks-ran\n' "$tmp" >"$hub/.git/hooks/post-index-change"
+  chmod +x "$hub/.git/hooks/post-index-change"
+  touch -t 202001010000 "$hub/CLAUDE.md"
+  hub_check "$hub" || fail "a hub with a hook in .git/hooks is refused"
+  [ ! -e "$tmp/hooks-ran" ] || fail "the post-index-change hook in .git/hooks ran"
+  rm "$hub/.git/hooks/post-index-change"
+  mkdir "$tmp/hooks"
+  printf '#!/bin/sh\ntouch %s/path-ran\n' "$tmp" >"$tmp/hooks/post-index-change"
+  chmod +x "$tmp/hooks/post-index-change"
+  git -C "$hub" config core.hooksPath "$tmp/hooks"
+  touch -t 202101010000 "$hub/CLAUDE.md"
+  hub_check "$hub" || fail "a hub with a local core.hooksPath is refused"
+  [ ! -e "$tmp/path-ran" ] || fail "the post-index-change hook under core.hooksPath ran"
+}
+
 # secret_in_work_tree_only: a clean hub whose secret.txt holds a fake token while its commit holds the line reversed
 # (a clean filter given to git add on its command line only). The file keeps the size and the old mtime that the index
 # holds, so git status trusts its stat data and calls it clean, and only the work tree scan sees the token.
@@ -788,6 +807,30 @@ test_scan_secret_in_git_folder() {
   mkdir -p "$repo/.git/lfs/objects/ab/cd"
   printf 'token = "%s"\n' "$(fake_token)" >"$repo/.git/lfs/objects/ab/cd/abcd"
   out=$(repo_scan "$repo" 2>&1) || fail "an LFS object with a secret refuses: $out"
+}
+
+# The git dir of a submodule (.git/modules/<name>, also a name with a slash and a nested one) is copied by the rules of
+# the top .git: its LFS objects and its object and pack files are left out, its config and other files are scanned.
+test_scan_submodule_objects_left_out() {
+  local err out m pack=pack-0123456789abcdef0123456789abcdef01234567
+  one_repo
+  for m in sub sub/modules/inner a/b; do
+    mkdir -p "$repo/.git/modules/$m/lfs/objects/ab/cd" "$repo/.git/modules/$m/objects/pack" \
+      "$repo/.git/modules/$m/objects/ab"
+    printf 'ref: refs/heads/main\n' >"$repo/.git/modules/$m/HEAD"
+    printf 'token = "%s"\n' "$(fake_token)" >"$repo/.git/modules/$m/lfs/objects/ab/cd/abcd"
+    printf 'token = "%s"\n' "$(fake_token)" >"$repo/.git/modules/$m/objects/pack/$pack.pack"
+    printf 'token = "%s"\n' "$(fake_token)" >"$repo/.git/modules/$m/objects/ab/cdef0123456789abcdef0123456789abcdef01"
+  done
+  out=$(repo_scan "$repo" 2>&1) || fail "a submodule's LFS object or pack with a secret refuses: $out"
+  assert_eq "" "$out"
+  for m in sub sub/modules/inner; do
+    printf '[remote "origin"]\n\ttoken = "%s"\n' "$(fake_token)" >"$repo/.git/modules/$m/config"
+    err=$(repo_scan "$repo" 2>&1) && fail "a secret in the config of the submodule $m passes"
+    assert_has "$err" "gitleaks finds a secret in the .git folder of the repo $repo"
+    assert_has "$err" "  .git/modules/$m/config ("
+    rm "$repo/.git/modules/$m/config"
+  done
 }
 
 test_scan_failure_refuses() {

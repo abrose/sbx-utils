@@ -258,7 +258,7 @@ hub_config_check() {
 # or in any commit of any ref or reflog. The checks pin their own git options: no setting or index bit of the hub can
 # hide a file. A .gitleaksignore at its top would hide findings of the scan (gitleaks reads it there), so it is refused.
 # git runs with its global and system config off (hub_git_env), and the config of the hub is checked before git status
-# runs, so no filter program runs.
+# runs, so no filter program runs; git status writes no index and runs no hook.
 hub_check() (
   local hub=$1 top out
   hub_git_env
@@ -298,8 +298,11 @@ hub_check() (
     hub_list "$out"
     return 1
   }
-  out=$(git -C "$hub" -c core.fsmonitor=false -c core.untrackedCache=false \
-    status --porcelain --ignored --untracked-files=all 2>&1) || {
+  # git status refreshes the index and writes it when the stat data changed, and each index write runs the
+  # post-index-change hook (.git/hooks or a local core.hooksPath): --no-optional-locks writes no index, and the hooks
+  # path is pinned to /dev/null, so no hook runs.
+  out=$(git --no-optional-locks -C "$hub" -c core.fsmonitor=false -c core.untrackedCache=false \
+    -c core.hooksPath=/dev/null status --porcelain --ignored --untracked-files=all 2>&1) || {
     echo "cannot read the hub $hub (git status failed)" >&2
     return 1
   }
@@ -415,21 +418,55 @@ hub_copy_objects() {
 }
 
 # hub_dotgit_copy <path> <tmpd> [entry...]: copies the files of <path>/.git into <tmpd>/scan/dotgit (which exists) for a
-# dir scan: every entry, dot names included, but the object and pack files (hub_copy_objects) and the named top
-# entries of .git. A neutral name, as gitleaks dir skips any path named .git. Links are copied as links.
+# dir scan (hub_gitdir_copy, the named entries left out). A neutral name, as gitleaks dir skips any path named .git.
 hub_dotgit_copy() (
-  local git=$1/.git tmpd=$2 e skip
-  shift 2
+  local tmpd=$2
   shopt -s dotglob nullglob
+  hub_gitdir_copy "$1/.git" "$tmpd/scan/dotgit" "$tmpd/objects.list" "${@:3}"
+)
+
+# hub_gitdir_copy <git dir> <copy> <list file> [entry...]: copies every entry of <git dir> into <copy> (which exists),
+# dot names included (the caller sets dotglob), but the object and pack files (hub_copy_objects) and the named entries.
+# A plain modules folder is walked (hub_modules_copy), so the git dir of each submodule is copied by the same rules.
+# Links are copied as links.
+hub_gitdir_copy() {
+  local git=$1 dst=$2 list=$3 e skip
+  shift 3
   for e in "$git"/*; do
     [ "$e" != "$git/objects" ] || continue
     for skip in "$@"; do
       [ "$e" != "$git/$skip" ] || continue 2
     done
-    cp -RP "$e" "$tmpd/scan/dotgit/" || return 1
+    if [ "$e" = "$git/modules" ] && [ -d "$e" ] && [ ! -L "$e" ]; then
+      mkdir "$dst/modules" || return 1
+      hub_modules_copy "$e" "$dst/modules" "$list" "$@" || return 1
+    else
+      cp -RP "$e" "$dst/" || return 1
+    fi
   done
-  hub_copy_objects "$git" "$tmpd/scan/dotgit" "$tmpd/objects.list"
-)
+  # A git dir of a submodule can lack objects (a broken one); there is nothing to leave out then.
+  [ ! -e "$git/objects" ] && [ ! -L "$git/objects" ] || hub_copy_objects "$git" "$dst" "$list"
+}
+
+# hub_modules_copy <modules dir> <copy> <list file> [entry...]: copies <modules dir> into <copy> (which exists). The
+# name of a submodule can hold a slash, so its git dir can sit deeper than modules/<name>: a plain folder with a HEAD is
+# a git dir (hub_gitdir_copy), any other plain folder is walked the same way, and a file or a link is copied as it is.
+hub_modules_copy() {
+  local dir=$1 dst=$2 list=$3 e
+  shift 3
+  for e in "$dir"/*; do
+    if [ ! -d "$e" ] || [ -L "$e" ]; then
+      cp -RP "$e" "$dst/" || return 1
+      continue
+    fi
+    mkdir "$dst/${e##*/}" || return 1
+    if [ -e "$e/HEAD" ] || [ -L "$e/HEAD" ]; then
+      hub_gitdir_copy "$e" "$dst/${e##*/}" "$list" "$@" || return 1
+    else
+      hub_modules_copy "$e" "$dst/${e##*/}" "$list" "$@" || return 1
+    fi
+  done
+}
 
 # hub_git_env: for the subshell of a scan: git's global and system config off, no replace refs, no git variable of the
 # owner that points git elsewhere or runs a program.
@@ -564,8 +601,9 @@ repo_ignore_check() {
 # file that git tracks and that is unchanged against HEAD is ignored (it is in the history the owner knows), a finding
 # in any other file (untracked, ignored, or tracked with a change) refuses with its path and rule id. Then a gitleaks
 # dir run over a copy of the files of .git as in hub_scan, without the object and pack files and without lfs (both
-# hold the content of commits); any finding there refuses. A failed scan refuses. Then it warns about each untracked or
-# ignored file whose name starts with .env, at most 10. Never follows a link, never writes outside its temp folder.
+# hold the content of commits), also in the git dir of each submodule under .git/modules; any finding there refuses.
+# A failed scan refuses. Then it warns about each untracked or ignored file whose name starts with .env, at most 10.
+# Never follows a link, never writes outside its temp folder.
 # shellcheck disable=SC2016
 repo_scan() (
   local repo=${1%/} tmpd file rule total=0 found="" n=0 path rc=0
