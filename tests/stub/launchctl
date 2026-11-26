@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The stub of launchctl: every call goes to $STUB_LAUNCHCTL_LOG; print answers with exit ${STUB_LAUNCHCTL_PRINT_RC:-0}
+# (0: the job is loaded, 113: launchd does not know it).
+printf '%s\n' "$*" >>"${STUB_LAUNCHCTL_LOG:?}"
+[ "${1:-}" != print ] || exit "${STUB_LAUNCHCTL_PRINT_RC:-0}"

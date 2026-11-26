@@ -1,10 +1,20 @@
 # shellcheck shell=bash
-# Path helpers, sourced by bin/sbx-task and bin/sbx-report-check. They set no global; stack_state reads the
-# environment.
+# Path helpers, sourced by bin/sbx-task, bin/sbx-agent and bin/sbx-report-check. They set no global; stack_state reads
+# the environment.
 
-# stack_state: prints the state folder of sbx-task (task records, port blocks, template overlays).
+# stack_state: prints the state folder of sbx-task (task records, port blocks, template overlays) and sbx-agent.
 stack_state() {
   echo "${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}"
+}
+
+# agent_socket: prints the socket of the SSH agent for sbx, which launchd runs (sbx-agent install).
+agent_socket() {
+  echo "$(stack_state)/ssh-agent.sock"
+}
+
+# agent_key_record: prints the file that holds the path of the one key that sbx-agent load adds.
+agent_key_record() {
+  echo "$(stack_state)/ssh-agent.key"
 }
 
 # norm_path <absolute path>: prints the physical path (pwd -P) of the part that exists, component by component, so a

@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
+. "$here/../lib/paths.sh"
+label=io.github.abrose.sbx-agent
+plist=$HOME/Library/LaunchAgents/$label.plist
+sock=$(agent_socket)
+record=$(agent_key_record)
+log=$(stack_state)/ssh-agent.log
+target=gui/$(id -u)/$label
+# Apple's build: only it knows --apple-use-keychain.
+ssh_add=/usr/bin/ssh-add
+
+usage() {
+  cat >&2 <<'EOF'
+usage: sbx-agent install
+       sbx-agent uninstall
+       sbx-agent load [<key file>]
+       sbx-agent status
+       sbx-agent clear
+
+install    runs the SSH agent for sbx under launchd and prints the sbx settings that point an instance at it
+uninstall  stops the agent and removes its launchd job
+load       removes every key from the agent, then adds the one key, with the macOS Keychain, for 8 h;
+           the first load names the key file, later loads use it again
+status     the job, the keys of the agent (count and types) and the settings of the instance of this folder;
+           exit 0 when all are ready
+clear      removes every key from the agent
+EOF
+  exit 2
+}
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+agent() {
+  SSH_AUTH_SOCK=$sock "$ssh_add" "$@"
+}
+
+not_running() {
+  echo "the SSH agent for sbx is not running ($sock): run sbx-agent install"
+}
+
+loaded() {
+  launchctl print "$target" >/dev/null 2>&1
+}
+
+# agent_keys: sets nkeys and ktypes (the key types, never a comment: it often holds an email address); status 1 when
+# no agent answers at the socket.
+agent_keys() {
+  local out rc=0
+  out=$(agent -l 2>/dev/null) || rc=$?
+  nkeys=0
+  ktypes=
+  [ "$rc" -le 1 ] || return 1
+  [ "$rc" -eq 0 ] || return 0
+  nkeys=$(grep -c . <<<"$out")
+  # Each line ends with the key type in parentheses, after the comment.
+  ktypes=$(awk '{t = $NF; gsub(/[^A-Za-z0-9-]/, "", t); s = s (NR > 1 ? ", " : "") t} END {print s}' <<<"$out")
+}
+
+# keys_text: "1 key (ED25519)", "2 keys (ED25519, RSA)", "0 keys".
+keys_text() {
+  local s=s
+  [ "$nkeys" -ne 1 ] || s=
+  echo "$nkeys key$s${ktypes:+ ($ktypes)}"
+}
+
+xml() {
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"
+}
+
+# The job removes a stale socket (left by a crash or a kill), else ssh-agent cannot bind. The socket reaches sh as $1,
+# so no character of the path needs shell quoting.
+write_plist() {
+  local tmp=$plist.tmp.$$
+  mkdir -p "$(dirname "$plist")"
+  cat >"$tmp" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>$label</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>rm -f "\$1" &amp;&amp; exec /usr/bin/ssh-agent -D -a "\$1" -t 8h</string>
+		<string>sbx-agent</string>
+		<string>$(xml "$sock")</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>$(xml "$log")</string>
+	<key>StandardOutPath</key>
+	<string>$(xml "$log")</string>
+</dict>
+</plist>
+EOF
+  mv "$tmp" "$plist"
+}
+
+# A bootstrap right after a bootout can fail while launchd still removes the old job (sbx-broker saw it): up to 5 s
+# of retries.
+bootstrap() {
+  local out=
+  for _ in $(seq 20); do
+    out=$(launchctl bootstrap "${target%/*}" "$plist" 2>&1) && return 0
+    sleep 0.25
+  done
+  die "launchctl bootstrap ${target%/*} $plist failed: $out; the plist stays at $plist, sbx-agent uninstall removes it"
+}
+
+cmd_install() {
+  local bytes
+  [ $# -eq 0 ] || usage
+  bytes=$(printf %s "$sock" | wc -c | tr -d ' ')
+  [ "$bytes" -lt 104 ] ||
+    die "the socket path $sock has $bytes bytes, and macOS limits a socket path to 104 bytes with its end byte" \
+      "(103 for the path): set SBX_STACK_STATE to a shorter folder"
+  mkdir -p "$(dirname "$sock")"
+  write_plist
+  if loaded; then
+    launchctl bootout "$target" || die "launchctl bootout $target failed; the plist stays at $plist"
+  fi
+  bootstrap
+  cat <<EOF
+The SSH agent for sbx runs under launchd ($label) at $sock.
+For each sbx instance that forwards it, run these three in a folder of that instance (sbx-agent runs none of them;
+the restart stops the running sandboxes of the instance):
+  sbx settings set ssh.agentForwardingEnabled true
+  sbx settings set ssh.agentSocketPath $(printf %q "$sock")
+  sbx daemon restart
+Then load the key, once per workday: sbx-agent load <key file> (later loads: sbx-agent load).
+EOF
+}
+
+cmd_uninstall() {
+  [ $# -eq 0 ] || usage
+  if loaded; then
+    launchctl bootout "$target" || die "launchctl bootout $target failed; the plist stays at $plist"
+  fi
+  rm -f "$plist"
+  echo "The launchd job $label is gone. An instance can still name $sock in ssh.agentSocketPath;" \
+    "'sbx settings set ssh.agentForwardingEnabled false' and 'sbx daemon restart' in its folder turn forwarding off."
+}
+
+cmd_load() {
+  local key=${1:-}
+  [ $# -le 1 ] || usage
+  if [ -z "$key" ]; then
+    [ -f "$record" ] ||
+      die "usage: sbx-agent load <key file> (the first load names the key file; later loads use it again)"
+    key=$(<"$record")
+  fi
+  [ -f "$key" ] || die "no key file: $key"
+  case $key in
+    /*) ;;
+    *) key=$(cd "$(dirname "$key")" && pwd)/$(basename "$key") ;;
+  esac
+  agent_keys || die "$(not_running)"
+  agent -D >/dev/null 2>&1 || die "cannot remove the keys from the SSH agent for sbx ($sock)"
+  # -q: on success, ssh-add prints the key comment.
+  agent -q --apple-use-keychain -t 8h "$key" || die "ssh-add could not add $key; the agent holds no key now"
+  printf '%s\n' "$key" >"$record"
+  agent_keys || die "$(not_running)"
+  echo "The SSH agent for sbx holds $(keys_text), for 8 h."
+}
+
+cmd_status() {
+  local rc=0 fwd path cmds=()
+  [ $# -eq 0 ] || usage
+  if loaded; then
+    echo "launchd job $label: loaded"
+  else
+    echo "launchd job $label: not loaded: run sbx-agent install"
+    rc=1
+  fi
+  if ! agent_keys; then
+    not_running
+    rc=1
+  elif [ "$nkeys" -eq 1 ]; then
+    echo "agent $sock: $(keys_text)"
+  elif [ "$nkeys" -eq 0 ]; then
+    echo "agent $sock: no key: run sbx-agent load"
+    rc=1
+  else
+    echo "agent $sock: $(keys_text), and sbx forwards each of them: run sbx-agent load, which keeps one"
+    rc=1
+  fi
+  if ! fwd=$(sbx settings get ssh.agentForwardingEnabled 2>/dev/null) ||
+    ! path=$(sbx settings get ssh.agentSocketPath 2>/dev/null); then
+    echo "cannot read the sbx settings of the instance of this folder ($PWD): run sbx-agent status in a folder" \
+      "of an instance"
+    exit 1
+  fi
+  [ "$fwd" = true ] || cmds+=("sbx settings set ssh.agentForwardingEnabled true")
+  [ "$path" = "$sock" ] || cmds+=("sbx settings set ssh.agentSocketPath $(printf %q "$sock")")
+  if [ "${#cmds[@]}" -eq 0 ]; then
+    echo "instance of this folder: forwards $sock"
+  else
+    echo "instance of this folder: ssh.agentForwardingEnabled is $fwd, ssh.agentSocketPath is $path;" \
+      "run in this folder (the restart stops the running sandboxes of the instance):"
+    printf '  %s\n' "${cmds[@]}" "sbx daemon restart"
+    rc=1
+  fi
+  exit "$rc"
+}
+
+cmd_clear() {
+  [ $# -eq 0 ] || usage
+  agent_keys || die "$(not_running)"
+  agent -D >/dev/null 2>&1 || die "cannot remove the keys from the SSH agent for sbx ($sock)"
+  echo "The SSH agent for sbx holds no key now."
+}
+
+[ $# -ge 1 ] || usage
+case $sock in
+  /*) ;;
+  *) die "SBX_STACK_STATE must be an absolute path: launchd and the sbx instances use the socket path as it is" ;;
+esac
+cmd=$1
+shift
+case $cmd in
+  install) cmd_install "$@" ;;
+  uninstall) cmd_uninstall "$@" ;;
+  load) cmd_load "$@" ;;
+  status) cmd_status "$@" ;;
+  clear) cmd_clear "$@" ;;
+  *) usage ;;
+esac

@@ -1,7 +1,7 @@
 # sbx-utils
 
-A skill and tools that put a project on Docker Sandboxes (sbx): the agent skill `sbx-utils`, and `sbx-task`, which
-starts, attaches to and removes one sandbox per task of a project.
+A skill and tools that put a project on Docker Sandboxes (sbx): the agent skill `sbx-utils`, `sbx-task`, which
+starts, attaches to and removes one sandbox per task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
 
 ## Layout
 
@@ -9,16 +9,18 @@ starts, attaches to and removes one sandbox per task of a project.
 |---|---|
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `bin/sbx-report-check` | The report check: prints the project words a report still holds |
+| `bin/sbx-agent` | The SSH agent for sbx: install, uninstall, load, status, clear |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `lib/hub.sh` | The hub checks (`hub_check`, the repo map and set) and the scan of a one-repo clone-mode project (`repo_scan`) |
-| `lib/paths.sh` | Path helpers: `stack_state`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
+| `lib/paths.sh` | Path helpers: `stack_state`, `agent_socket`, `agent_key_record`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
 | `lib/public-words.txt` | Public technology names that `sbx-report-check` lets pass as parts of project words |
 | `install.sh` | The installer: checks the prerequisites, links the tools and the skill |
 | `skill/sbx-utils/` | The agent skill (see "The skill") |
 | `tests/install.sh` | Offline tests of `install.sh`, in a temp HOME |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
 | `tests/sbx-report-check.sh` | Offline tests of `sbx-report-check`, in a temp HOME |
-| `tests/stub/sbx`, `tests/stub/sbx-instance` | The stubs of `sbx` and `sbx-instance` the tests put on the path |
+| `tests/sbx-agent.sh` | Offline tests of `sbx-agent`, in a temp HOME under `/tmp`, with test keys and a test `ssh-agent` |
+| `tests/stub/sbx`, `tests/stub/sbx-instance`, `tests/stub/launchctl` | The stubs of `sbx`, `sbx-instance` and `launchctl` the tests put on the path |
 | `tests/hub.sh` | Offline tests of the hub checks and the repo scan |
 | `tests/e2e.sh` | End-to-end test against real sandboxes |
 | `tests/e2e-hub.sh` | End-to-end test of a hub project against real sandboxes (public repos of `docker`) |
@@ -32,8 +34,8 @@ git clone <repo> sbx-utils && cd sbx-utils
 ./install.sh --skills <claude config folder>
 ```
 
-`install.sh` links `sbx-task` and `sbx-report-check` into `~/.local/bin` (or `SBX_UTILS_BIN`), and with `--skills` the
-skill into `<claude config folder>/skills/sbx-utils`. To update, run `git pull`: the links point into the clone. To
+`install.sh` links `sbx-task`, `sbx-report-check` and `sbx-agent` into `~/.local/bin` (or `SBX_UTILS_BIN`), and with
+`--skills` the skill into `<claude config folder>/skills/sbx-utils`. To update, run `git pull`: the links point into the clone. To
 remove, delete the links.
 
 It installs no tool. It checks first and reports every missing part, and it links nothing when one is missing:
@@ -138,6 +140,48 @@ After `sbx-task template <project>`, `new` adds the overlay `<state>/templates/<
 (`sandboxOptions.template` and `pullPolicy: never`), so new tasks start from the saved VM disk. The overlay comes after
 the project file and wins.
 
+## The SSH agent for sbx
+
+```bash
+sbx-agent install          # once: the launchd job, then the three sbx commands it prints, per instance
+sbx-agent load <key file>  # once per workday; later: sbx-agent load (the same key)
+sbx-agent status           # in a project folder: the job, the keys, the settings of its instance
+sbx-agent clear            # remove every key
+sbx-agent uninstall        # stop the agent, remove the launchd job
+```
+
+sbx forwards one SSH agent into every sandbox of an instance (`ssh.agentForwardingEnabled`, `ssh.agentSocketPath`),
+for git over SSH. The VM can sign with every key of that agent. So sbx gets an agent of its own that holds one key,
+not the agent of the Mac's shell, which holds all of the owner's keys.
+
+- **`install`** writes `~/Library/LaunchAgents/io.github.abrose.sbx-agent.plist` and loads it in launchd (a job that
+  was loaded is booted out first). The job runs `/usr/bin/ssh-agent -D -a <socket> -t 8h` at login and restarts it
+  when it stops. It removes the socket first, so a stale socket after a crash or a reboot does not stop it. The socket
+  is `$SBX_STACK_STATE/ssh-agent.sock` (`~/.local/state/sbx-stack/ssh-agent.sock`), and its path never changes.
+  macOS limits a socket path to 104 bytes with its end byte; `install` refuses a longer one. `install` prints three
+  commands; run them once in a folder of each instance that forwards the agent. `sbx-agent` runs none of them, because
+  `sbx daemon restart` stops the running sandboxes of the instance:
+
+  ```bash
+  sbx settings set ssh.agentForwardingEnabled true
+  sbx settings set ssh.agentSocketPath <socket>
+  sbx daemon restart
+  ```
+
+- **`load [<key file>]`** removes every key from this agent, then adds the one key with Apple's
+  `/usr/bin/ssh-add --apple-use-keychain -t 8h` (and `-q`: else it prints the key comment). A key with a passphrase asks for it the first time, and the macOS
+  Keychain keeps it; the key leaves the agent after 8 h. The first load names the key file and `sbx-agent` records
+  its path (`$SBX_STACK_STATE/ssh-agent.key`); later loads use it again. It never uses `--apple-load-keychain`: that
+  loads every key whose passphrase is in the Keychain.
+- **`status`** prints the job, the key count and the key types, and whether the instance of the current folder
+  forwards this socket. It exits 0 only when the job is loaded, the agent holds exactly one key, and the instance has
+  forwarding `true` and this socket; else it names the fix, such as the `sbx settings set` command for an instance
+  that still names an old socket.
+- **`clear`** removes every key; **`uninstall`** boots the job out and removes the plist.
+
+No output of `sbx-agent` shows a key comment: it often holds an email address. `load`, `status` and `clear` refuse
+with `the SSH agent for sbx is not running (<socket>): run sbx-agent install` when no agent answers at the socket.
+
 ## Check a report
 
 ```bash
@@ -222,6 +266,7 @@ bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
 bash tests/hub.sh         # offline: the hub checks and the repo scan
 bash tests/sbx-report-check.sh
 bash tests/install.sh
+bash tests/sbx-agent.sh   # offline: stubs of sbx and launchctl, test keys, a test ssh-agent under /tmp
 shellcheck -x install.sh bin/* lib/*.sh tests/*.sh tests/stub/* tests/skill/make-env.sh tests/skill/stub/*
 ```
 
