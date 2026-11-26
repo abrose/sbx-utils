@@ -452,6 +452,16 @@ repo_git() {
   git -C "$repo" -c core.fsmonitor=false -c core.untrackedCache=false --literal-pathspecs "$@"
 }
 
+# repo_committed <repo> <file>: status 0 only when git tracks the file and its work tree content is the one of HEAD:
+# no change in the index or the work tree (no textconv, no external diff), and no assume-unchanged or skip-worktree bit,
+# which would hide a change. Any error or doubt is status 1.
+repo_committed() {
+  local flag
+  flag=$(repo_git "$1" ls-files -v -- "$2" 2>/dev/null | head -n 1 | cut -c1) || return 1
+  [ "$flag" = H ] || return 1
+  repo_git "$1" diff --quiet --no-textconv --no-ext-diff HEAD -- "$2" >/dev/null 2>&1
+}
+
 # repo_ignore_check <repo>: gitleaks dir reads a .gitleaksignore at the top of the scanned folder (only there), whatever
 # the ignore path is (probe on gitleaks 8.30.1). An entry hides a finding when it is <scanned path>/<file>:<rule>:<line>
 # (a relative path does not match in a dir scan). So a .gitleaksignore that is not a tracked plain file is refused, and
@@ -490,8 +500,9 @@ repo_ignore_check() {
 
 # repo_scan <repo>: for a one-repo isolated project in clone mode: the VM reads the whole repo, untracked and ignored
 # files too (F23), and build output there is normal, so there is no clean check. One gitleaks dir run (pinned as in
-# hub_scan); a finding in a file that git tracks is ignored (it is in the history the owner knows), a finding in any
-# other file refuses with its path and rule id. A failed scan refuses. Then it warns about each untracked or ignored
+# hub_scan); a finding in a file that git tracks and that is unchanged against HEAD is ignored (it is in the history the
+# owner knows), a finding in any other file (untracked, ignored, or tracked with a change) refuses with its path and
+# rule id. A failed scan refuses. Then it warns about each untracked or ignored
 # file whose name starts with .env, at most 10. Never follows a link, never writes outside its temp folder.
 # shellcheck disable=SC2016
 repo_scan() (
@@ -513,7 +524,7 @@ repo_scan() (
       >"$tmpd/findings" 2>/dev/null && [ -s "$tmpd/findings" ]; then
       while IFS= read -r -d '' file && IFS= read -r -d '' rule; do
         total=$((total + 1))
-        repo_git "$repo" ls-files --error-unmatch -- "$file" >/dev/null 2>&1 || found+="  $file ($rule)"$'\n'
+        repo_committed "$repo" "$file" || found+="  $file ($rule)"$'\n'
       done <"$tmpd/findings"
     fi
     [ "$total" -gt 0 ] || rc=2
@@ -523,9 +534,11 @@ repo_scan() (
     return 1
   fi
   if [ -n "$found" ]; then
-    echo "gitleaks finds a secret in a file of the repo $repo that git does not track, and the VM can read it:" >&2
+    echo "gitleaks finds a secret in a file of the repo $repo that git does not track or that has a change not" \
+      "committed, and the VM can read it:" >&2
     hub_list "${found%$'\n'}"
-    echo "remove the secret and rotate it, or move the file out of the repo: the VM reads every file of a clone-mode repo" >&2
+    echo "remove the secret and rotate it, or move the file out of the repo; for a tracked file with a change, commit," \
+      "stash or revert the change: the VM reads every file of a clone-mode repo" >&2
     return 1
   fi
   # --others without --exclude-standard lists the untracked and the ignored files.

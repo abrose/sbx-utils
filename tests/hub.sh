@@ -596,6 +596,27 @@ test_scan_tracked_secret_ignored() {
   assert_eq "" "$out"
 }
 
+test_scan_modified_tracked_secret_refused() {
+  local err token
+  one_repo
+  token=$(fake_token)
+  printf 'host = "h"\n' >"$repo/conf.txt"
+  printf 'host = "h"\n' >"$repo/staged.txt"
+  git_q -C "$repo" add conf.txt staged.txt
+  git_q -C "$repo" commit -m conf
+  printf 'host = "h"\ntoken = "%s"\n' "$token" >"$repo/conf.txt"
+  printf 'host = "h"\ntoken = "%s"\n' "$token" >"$repo/staged.txt"
+  git_q -C "$repo" add staged.txt
+  err=$(repo_scan "$repo" 2>&1) && fail "a changed tracked file with a secret passes"
+  assert_has "$err" "  conf.txt (github-pat)"
+  assert_has "$err" "  staged.txt (github-pat)"
+  assert_has "$err" "commit, stash or revert"
+  case $err in *"$token"*) fail "the refusal prints the secret" ;; esac
+  # The same change with the file back at HEAD passes.
+  git_q -C "$repo" checkout HEAD -- conf.txt staged.txt
+  repo_scan "$repo" || fail "an unchanged tracked file refuses"
+}
+
 test_scan_env_warning_and_cap() {
   local out i
   one_repo
