@@ -208,6 +208,21 @@ test_status_hides_comment() {
   assert_out_lacks owner-mail
 }
 
+# ssh-add prints a comment as it is: a newline in it must neither split the key in two nor show a part of it.
+test_comment_with_newline() {
+  /usr/bin/ssh-keygen -q -t ed25519 -N "" -C $'owner-mail@example.com\nx (RSA)' -f "$tmp/keys/c"
+  start_agent
+  run_agent load "$tmp/keys/c"
+  assert_eq 0 "$rc"
+  assert_out_has "1 key (ED25519)"
+  assert_out_lacks owner-mail
+  run_agent status
+  assert_eq 0 "$rc"
+  assert_out_has "1 key (ED25519)"
+  assert_out_lacks owner-mail
+  assert_out_lacks RSA
+}
+
 test_status_names_socket_mismatch() {
   start_agent
   run_agent load "$tmp/keys/a"
