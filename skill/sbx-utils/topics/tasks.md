@@ -61,7 +61,9 @@ own clones, in the VM, in the hub folder.
   project file. `--repos ""` is an empty set. Each name must be in the map of the project file. `sbx-task ls` shows
   the set of each task. `--repos` and `--base` are refused for a project without the kit.
 - **The base.** `--base <ref>` is the ref that a new task branch starts from. Without it: the default branch of
-  origin. If the task branch already exists on origin, the task continues it and `--base` does nothing.
+  origin. If the task branch already exists on origin, the task continues it and `--base` does nothing. `--base` is a
+  branch: with a tag or a commit that no remote branch holds, every repo of the set has commits on no remote branch,
+  so `rm` asks for a push or `--force`, also when the agent did no work.
 - **An existing clone stays as it is.** The hook clones a repo only when its folder is missing. A restart does not fetch
   or reset: the agent's work stays.
 - **After `new` and `run`,** `sbx-task` reads the hook's status file. Anything but `ok` stops it with the failed repos

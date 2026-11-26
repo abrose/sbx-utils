@@ -168,21 +168,28 @@ credential: they name a path, a rule id or a repo name.
 | `is not a plain folder` | `.git` is a linked worktree or a separate git dir | Make the hub a plain repo (`git init`) |
 | `has a submodule` | A submodule has its own files and history that the checks miss | Remove it: a hub holds context files, the repos come from the map |
 | `assume-unchanged or skip-worktree bit` | Git hides changes of those files | `git update-index --no-assume-unchanged --no-skip-worktree <file>` |
-| `has files that git does not track or changes not committed` | Untracked, ignored or changed files: the VM reads them | Commit, move or delete them; `git status --porcelain --ignored` prints nothing |
+| `has files that git does not track or changes not committed` | Untracked, ignored or changed files: the VM reads them. A `.DS_Store` is from Finder (the owner opened the hub folder) | Commit, move or delete them (a `.DS_Store`: delete it); `git status --porcelain --ignored` prints nothing |
 | `has a stash` | The VM can read a stash | Apply it. If it may have held a secret: start a fresh hub (`git init`), as a dropped stash stays readable in `.git` |
-| `has <something> in .git/config` | A user or password in a URL, an extra header, an include, a credential helper, or `extensions.worktreeConfig` | Remove the entry (`git config --edit`) |
+| `has <something> in .git/config` | A user or password in a URL, an extra header, an include, a credential helper, `extensions.worktreeConfig`, or a filter program (git-lfs, git-crypt), which `git status` would run | Remove the entry (`git config --edit`). A hub holds text context files, so it needs no filter |
+| `cannot read the .git/config of the hub` | `git config --list` failed | `git config --local --list` in the hub shows why; fix the config |
+| `cannot read the index of the hub`, `cannot read the hub ... (git status failed)` | `git ls-files` or `git status` failed on the hub | `git status` in the hub shows why; `git fsck` in the hub |
 | `has a .gitleaksignore` | It hides findings of the secret scan | Remove it from the hub |
 | `gitleaks finds a secret in the hub`, `in the .git folder of the hub`, `in a file of the hub` | A secret in the history, in the files of `.git` (config, logs, refs) or in the work tree | Rotate the secret. Start a fresh hub (`git init`) without it: a rewrite of the history leaves the old objects readable |
+| `gitleaks not found` | gitleaks is not installed, so no scan ran | `brew install gitleaks` |
 | `gitleaks could not scan` | The scan failed (gitleaks broken, or git cannot read the copy of `.git`) | `gitleaks version`; `git fsck` in the hub; then try again |
+| `cannot copy the .git of the hub` | The copy of `.git` for the scan failed (an unreadable file, a full disk) | Make every file of the hub's `.git` readable for the owner, free disk space; then try again |
 
 ### The repo map, the set and the project file
 
 | Message (starts or contains) | Means | Fix |
 |---|---|---|
 | `names sbx-kit-repos, so it needs the args repos and base` | The project file lacks the args | Add `repos` and `base` under `args:` ([the hub template](../templates/hub-sbxenv.yaml)) |
-| `so its env hands the task to the hook` | An `env` line is missing: the hook would get an empty set | Add the lines that the message lists |
+| `so its env hands the task to the hook` | An `env` line is missing, or holds a literal instead of its arg: the hook would get an empty or a fixed set | Add or fix the lines that the message lists, exactly as listed |
 | `so its workspace is the hub in clone mode` | The workspace is not `{path: <hub>, clone: true}` | Fix the workspace |
-| `bad repo name`, `appears twice`, `has an empty entry`, `has no '='` | A malformed map or set | Write the map as `name=url[,name=url]`, the set as `name[,name]` |
+| `<n> kits entries name sbx-kit-repos; keep one` | Two or more `kits` entries name the kit | Keep one entry, with the whole map |
+| `the map of sbx-kit-repos is <tag>` | The `map` arg is a YAML list, map or number | Write the map as one string: `map: "name=url[,name=url]"` |
+| `bad repo name`, `appears twice`, `has an empty entry`, `has no '='` | A malformed map or set. A map entry is named by its position (`entry <n> of the map`), as a bad entry can hold a URL with a credential | Write the map as `name=url[,name=url]`, the set as `name[,name]` |
+| `bad base: '<ref>'` | `--base` holds a character that a ref name does not take | A branch name of origin |
 | `the map URL of <repo> ...` | A credential, a `<word>::` prefix, or a scheme or local path that `sbx-task` refuses | Use `https://<host>/<path>`, `ssh://<host>/<path>` or `git@<host>:<path>`; the token stays outside the VM |
 | `no repo <repo> in the map of the project file` | The set names a repo that the map lacks | Add it to the map, or drop it from `--repos` |
 | `--repos and --base are for hub projects` | The project has no `sbx-kit-repos` | Drop the option |
@@ -192,6 +199,9 @@ credential: they name a path, a rule id or a repo name.
 | Message (starts or contains) | Means | Fix, by the owner |
 |---|---|---|
 | `gitleaks finds a secret in a file of the repo ... that git does not track or that has a change not committed` | A secret in an untracked or ignored file, or in a tracked file whose disk content differs from the commit (also a git-crypt or LFS file) | Remove the secret and rotate it, or move the file out of the repo; commit, stash or revert the change. A repo with many such files: a hub |
+| `the repo ... has <something> in .git/config` | A user or password in a URL (often after `git clone https://<token>@<host>/...`), an `http.extraHeader`, or an inline or `store` credential helper: the VM reads `.git` | Remove the entry (`git config --edit`; a remote: `git remote set-url origin https://<host>/<group>/<repo>.git`). Rotate a token that sat there |
+| `gitleaks finds a secret in the .git folder of the repo` | A secret in the files of `.git` (config, logs, hooks, stray files) | Remove it and rotate it (a config value: `git config --edit`) |
+| `cannot read the .git/config of the repo`, `cannot copy the .git of the repo`, `cannot list the files of the repo` | A git call or the copy of `.git` for the scan failed | `git status` in the repo shows a broken repo; make every file of `.git` readable for the owner, free disk space; then try again |
 | `gitleaks could not scan the repo` | The scan failed (gitleaks broken or not found), so nothing was checked | `gitleaks version`, then try again. No `git fsck` here: the repo is not a hub |
 | `has a .gitleaksignore that is a link, that git does not track ...` | The ignore file could hide findings | Remove it, or commit it as a plain file |
 | `.gitleaksignore of the repo ... has entries that the check cannot trust` | An entry names a file that is not committed, or has an odd form | Remove those entries. A committed `.gitleaksignore` with plain entries for committed files is allowed |
@@ -212,3 +222,12 @@ credential: they name a path, a rule id or a repo name.
 
 After the fix, the owner runs `sbx-task run <task>` in their terminal: its start runs the hook again. A repo whose
 folder already exists is skipped; a clone that failed halfway was removed.
+
+### `run` and `rm` of a hub task
+
+| Message (starts or contains) | Means | Fix, by the owner |
+|---|---|---|
+| `rm`: `<repo>: dirty tree`, also with all work pushed | A file that `setup/<repo>.sh` created (a link, a generated file) is untracked in the clone | Push the work first. The setup step adds each path it creates to the clone's exclude file: `printf '/%s\n' <path> >>"$SBX_REPO_DIR/.git/info/exclude"` ([setup](setup.md)); the hub commit with that fix helps new tasks. For this task: a shell in the task (`sbx exec -it <task> zsh`), add the paths to `<repo>/.git/info/exclude` there, then `sbx-task rm <task>` |
+| `run` stops with `the repos of <task> are not ready` every time, for a repo that can never clone (deleted, or access gone) | The set of the task is fixed in its record, and the hook fails that repo at each start | Push the other repos from a shell in the task (`sbx exec -it <task> zsh`), then `sbx-task rm <task>` |
+| `the record of <task> names no clone-mode hub` | The project file names `sbx-kit-repos`, but the task was made before (or without) the hub | `sbx-task rm <task>`, then `sbx-task new` again |
+| `cannot stop <task>` | `sbx stop` failed during the restart of `run` | `sbx-task run <task>` again; if it fails again, check 1 |

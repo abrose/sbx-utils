@@ -103,7 +103,8 @@ The project file needs the args `repos` and `base` and the `env` lines `TASK`, `
   are refused for a project without the kit. `ls` shows the set.
 - **The hub checks**, at `new` and at `run`: the VM can read all of the hub, `.git` included, so the hub is a plain git
   repo (own top level, `.git` a folder) with no untracked or ignored file, no change not committed, no stash, no
-  submodule, no `.gitleaksignore`, no user or password in a git config URL and no `extensions.worktreeConfig`; and
+  submodule, no `.gitleaksignore`, no user or password in a git config URL, no `extensions.worktreeConfig` and no
+  filter program (`git status` would run it; the checks run git without the global and system config); and
   `gitleaks` finds nothing in the work tree, in the files of `.git` and in the full history (every ref, the reflog
   included). A refusal names the cause and the fix. If a secret ever sat in the hub, rotate it and start a fresh hub:
   a rewritten history leaves the old objects readable. An empty hub with one commit works.
@@ -117,9 +118,12 @@ The project file needs the args `repos` and `base` and the `env` lines `TASK`, `
 - **`template`** saves a template with an empty repo set, so its disk holds no clone.
 - **A GitLab repo** has no kit yet (`sbx-kit-gitlab` has its own plan); until it ships, it stays out of the map.
 
-A one-repo project in clone mode (no map) gets a different check, because the VM reads every file of the repo, the
-untracked and ignored ones too, while build output such as `node_modules/` is harmless. `new` and `run` scan the repo
-with `gitleaks`: a secret in an untracked or an ignored file refuses; a secret in a tracked file refuses unless the
+A one-repo project in clone mode (no map) gets a different check, because the VM reads every file of the repo, `.git`
+and the untracked and ignored ones too, while build output such as `node_modules/` is harmless. `new` and `run` check
+the repo's `.git/config` for the credentials that the hub check refuses (a user or password in any URL, an
+`http.extraHeader`, an inline or `store` credential helper), and scan with `gitleaks` the files of `.git` (not the
+object and pack files and not `.git/lfs`: the history is not scanned) and the repo: a secret in the files of `.git`
+refuses; a secret in an untracked or an ignored file refuses; a secret in a tracked file refuses unless the
 file is committed byte for byte (a filter such as git-crypt or LFS keeps another file on disk than in git); a tracked
 `.gitleaksignore` whose entries are plain and name committed files is allowed. A `.env*` file that is untracked or
 ignored prints a warning: gitleaks misses a plain `DB_PASSWORD=...`.

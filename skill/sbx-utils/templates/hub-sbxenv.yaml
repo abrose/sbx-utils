@@ -23,6 +23,8 @@ kits:
   # The skill adds one entry per layer, pinned, from topics/kits.md.
 # The workspace is the hub: a plain path outside the project folder, clone mode. sbx-task refuses the hub while it holds
 # an untracked or ignored file, a stash, a submodule, a .gitleaksignore or a secret (topics/debug.md, check 8).
+# A setup/<repo>.sh of the hub adds each path it creates to the clone's exclude file, else sbx-task rm reports
+# "<repo>: dirty tree": printf '/%s\n' <path> >>"$SBX_REPO_DIR/.git/info/exclude"
 workspace:
   path: <path of the hub>
   clone: true

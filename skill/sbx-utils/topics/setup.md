@@ -103,12 +103,15 @@ VM clones each repo of the task from its origin into the hub folder, on the task
 nothing that git does not track, and no secret anywhere in its history. `sbx-task new` and `run` check this and
 refuse with a message; [debug](debug.md), check 8, has each message and its fix. The rules, in plain words:
 
-- Clean: no untracked file, no ignored file, no change not committed.
+- Clean: no untracked file, no ignored file, no change not committed. A `.DS_Store` that Finder writes when the owner
+  opens the hub folder counts too: delete it.
 - No stash. If a stash may have held a secret, start a fresh hub: a dropped stash stays readable in `.git`.
 - No submodule.
 - `.git` is a plain folder (no linked worktree, no separate git dir).
 - No `.gitleaksignore`.
 - No user or password in any URL of the git config, and no `extensions.worktreeConfig`.
+- No filter program (`filter.<driver>.clean`, `smudge` or `process`, as git-lfs and git-crypt set) in the hub's git
+  config: `git status` would run it during the check. A hub holds text context files, so it needs none.
 - `gitleaks` finds nothing in the work tree, in the files of `.git` and in the full history (reflog and replaced
   commits too). If a secret was ever committed, rotate it and start a fresh hub (`git init`): a rewrite of the
   history leaves the old objects readable.
@@ -120,7 +123,10 @@ refuse with a message; [debug](debug.md), check 8, has each message and its fix.
    '^[A-Za-z_][A-Za-z0-9_]*=' <file> | sort -u`), each with a placeholder as value. Where the key belongs to a service
    that goes through sbx-broker, the value is its address and placeholder ([broker](broker.md)). Never a real value.
 3. `setup/<repo>.sh`: the owner's worktree script ported. The port drops every step that copies a real file.
-   The script runs in the VM, as the agent, so it can do no harm to the Mac.
+   The script runs in the VM, as the agent, so it can do no harm to the Mac. A setup step adds each path it creates
+   (a link, a generated file) to `"$SBX_REPO_DIR/.git/info/exclude"`, else the clone has an untracked file and
+   `sbx-task rm` reports `<repo>: dirty tree`, also when all work is pushed. Example:
+   `printf '/%s\n' <path> >>"$SBX_REPO_DIR/.git/info/exclude"`.
 4. The project file from [the hub template](../templates/hub-sbxenv.yaml): the repo map (`name=<origin URL>`, no
    credential, no user in an `https` URL), the default set `repos`, and the kits of [kits](kits.md).
 5. A repo on GitLab: no map entry. Report it ([report](report.md)) and say "sbx-kit-gitlab is being built (its own
@@ -132,10 +138,16 @@ VM. The files of the tasks are not on the Mac (topic [pushback](pushback.md)).
 
 ### Isolated mode with one repo: what the VM reads
 
-The VM reads the whole repo, also the untracked and ignored files (sbx clone mode mounts the repo). Build output
-such as `node_modules/` or `target/` is harmless, so the check is not a clean check. `sbx-task new` and `run` run
-`gitleaks` over the repo and refuse in these cases:
+The VM reads the whole repo, also `.git` and the untracked and ignored files (sbx clone mode mounts the repo). Build
+output such as `node_modules/` or `target/` is harmless, so the check is not a clean check. `sbx-task new` and `run`
+check the repo's `.git/config` and run `gitleaks` over the repo and over the files of `.git`, and refuse in these
+cases:
 
+- A user or password in any URL of `.git/config` (a common accident after `git clone https://<token>@<host>/...`),
+  an `http.extraHeader`, or an inline or `store` credential helper. The refusal names the key, never the value.
+- A secret in the files of `.git` (config, logs, refs, hooks, stray files). The object and pack files and
+  `.git/lfs` are left out: they hold committed content, and the check does not scan the history of a one-repo
+  project.
 - A secret in an untracked or an ignored file.
 - A secret in a tracked file, unless the file is committed byte for byte. A filter such as git-crypt or LFS keeps
   a different file on disk than in git, so such a file is not "committed" for this check.
