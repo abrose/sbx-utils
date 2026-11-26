@@ -262,20 +262,24 @@ hub_of() {
 # that hand the task to the hook, the map, the set in $REPOS, and the hub (the clone-mode workspace; empty when there is
 # none).
 hub_checks() {
-  local declared env_keys k missing=()
+  local declared k want val missing=()
   declared=$(yq -r '.args // {} | keys | .[]' "$1") || die "cannot read project file: $1"
   if ! grep -qx repos <<<"$declared" || ! grep -qx base <<<"$declared"; then
     printf '%s\n' "$1 names sbx-kit-repos, so it needs the args repos and base; add under args:" \
       '  repos: {default: "<repo>,<repo>"}' '  base: {default: ""}' >&2
     exit 1
   fi
-  # Without these lines the hook gets an empty set and reports ok.
-  env_keys=$(yq -r '.env // {} | keys | .[]' "$1") || die "cannot read the env of project file: $1"
+  # Without these lines the hook gets an empty set and reports ok; with a literal value --repos does nothing and a
+  # template saves a disk with a clone. So each line must be there with exactly its arg.
   for k in 'TASK task' 'TASK_BRANCH branch' 'TASK_BASE base' 'TASK_REPOS repos'; do
-    grep -qx "${k% *}" <<<"$env_keys" || missing+=("  ${k% *}: \${{ env.args.${k#* } }}")
+    want="\${{ env.args.${k#* } }}"
+    val=$(K=${k% *} yq -r '.env // {} | .[strenv(K)] // "" | tostring' "$1") ||
+      die "cannot read the env of project file: $1"
+    [ "$val" = "$want" ] || missing+=("  ${k% *}: $want")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
-    printf '%s\n' "$1 names sbx-kit-repos, so its env hands the task to the hook; add under env:" "${missing[@]}" >&2
+    printf '%s\n' "$1 names sbx-kit-repos, so its env hands the task to the hook; add or fix these lines under env:" \
+      "${missing[@]}" >&2
     exit 1
   fi
   [ -n "$2" ] || die "$1 names sbx-kit-repos, so its workspace is the hub in clone mode;" \

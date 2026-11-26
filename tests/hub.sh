@@ -112,19 +112,27 @@ a=git@-oProxy:a|is not https://<host>/<path>
 a=ssh://-oProxy/a|is not https://<host>/<path>
 a=https://h/a b|is not https://<host>/<path>
 a=|is not https://<host>/<path>
-a|has no '='
-=https://h/a|bad repo name in the map: ''
--a=https://h/a|bad repo name in the map: '-a'
-a.git=https://h/a|bad repo name in the map: 'a.git'
+a|entry 1 of the map has no '='
+a=https://h/a,b|entry 2 of the map has no '='
+=https://h/a|entry 1 of the map has a bad repo name
+-a=https://h/a|entry 1 of the map has a bad repo name
+a=https://h/a,a.git=https://h/a|entry 2 of the map has a bad repo name
 a=https://h/a,|the repo map has an empty entry
 a=https://h/a,a=https://h/b|the repo a appears twice in the map
 EOF
 }
 
 test_map_refusal_hides_the_url() {
-  local err
-  err=$(hub_check_map "a=https://user:s3cr3t@h/a.git" 2>&1) || true
-  case $err in *s3cr3t*) fail "the refusal prints the URL: $err" ;; esac
+  local err pw m
+  pw=s3c$((RANDOM + 1000))r3t
+  # A well-formed entry, a URL pasted without name=, and a URL with a query whose = makes a bad name.
+  for m in "a=https://user:$pw@h/a.git" "https://user:$pw@github.com/quillmart/api.git" \
+    "https://user:$pw@github.com/x?a=b"; do
+    err=$(hub_check_map "$m" 2>&1) && fail "the map passes: entry with a password"
+    case $err in *"$pw"*) fail "the refusal prints the URL: $err" ;; esac
+  done
+  refused "entry 1 of the map has no '='" hub_check_map "https://user:$pw@github.com/quillmart/api.git"
+  refused "entry 1 of the map has a bad repo name" hub_check_map "https://user:$pw@github.com/x?a=b"
 }
 
 test_set_unknown_duplicate_bad_name() {
@@ -216,6 +224,9 @@ remote.origin.proxy|http://user:pw@proxy:8080|has a remote URL with a user or pa
 lfs.url|https://user:pw@h/lfs|has a URL with a user or password in .git/config (lfs.url)
 lfs.https://user:pw@h/.access|basic|has a URL with a user or password in .git/config (lfs.*.access)
 extensions.worktreeConfig|true|has per-worktree config (its config.worktree escapes the checks)
+filter.lfs.clean|git-lfs clean -- %f|has a filter program, which git status would run in .git/config (filter.*.clean)
+filter.lfs.smudge|git-lfs smudge -- %f|has a filter program, which git status would run in .git/config (filter.*.smudge)
+filter.lfs.process|git-lfs filter-process|has a filter program, which git status would run in .git/config (filter.*.process)
 EOF
   git -C "$hub" config credential.https://h.username "$(fake_token)"
   refused "gitleaks finds a secret in the .git folder of the hub" hub_check "$hub"
@@ -233,6 +244,11 @@ test_hub_config_refusal_hides_userinfo() {
   err=$(hub_check "$hub" 2>&1) || true
   assert_has "$err" "(http.*.extraheader)"
   case $err in *s3cr3t*) fail "the refusal prints the subsection: $err" ;; esac
+}
+
+test_hub_config_unreadable_refuses() {
+  mkdir "$tmp/plain"
+  refused "cannot read the .git/config of the hub $tmp/plain" hub_config_check hub "$tmp/plain"
 }
 
 test_hub_secret_hidden_by_attributes() {
@@ -276,6 +292,9 @@ test_hub_secret_hidden_by_gitleaksignore_in_git_folder() {
   gitleaks git "$hub" --no-banner --redact --report-format json --report-path "$tmp/r.json" >/dev/null 2>&1 || :
   jq -r '.[].Fingerprint' "$tmp/r.json" >"$hub/.git/.gitleaksignore"
   [ -s "$hub/.git/.gitleaksignore" ] || fail "no fingerprint to ignore"
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+  # Also when the caller has dotglob on, so a glob of .git lists the dot files.
+  shopt -s dotglob
   refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
 }
 
@@ -327,8 +346,8 @@ test_hub_secret_in_git_folder() {
   case $err in *dotgit*) fail "the refusal names the temp copy: $err" ;; esac
 }
 
-# secret_behind_filter: a clean hub whose secret.txt holds a fake token behind a clean filter, so git status calls the
-# file clean and only the work tree scan sees the token.
+# secret_behind_filter: a clean hub whose secret.txt holds a fake token behind a clean filter, so git status would call
+# the file clean.
 secret_behind_filter() {
   hub_repo
   git -C "$hub" config filter.rev.clean rev
@@ -340,17 +359,52 @@ secret_behind_filter() {
 }
 
 test_hub_secret_behind_clean_filter() {
-  local err
   secret_behind_filter
-  err=$(hub_check "$hub" 2>&1) && fail "a secret behind a clean filter passes"
+  refused "has a filter program, which git status would run in .git/config (filter.*.clean)" hub_check "$hub"
+}
+
+# No filter program of the hub's config or of the owner's global config runs during the check.
+test_hub_filter_never_runs() {
+  hub_repo
+  printf 'f filter=x\n' >"$hub/.gitattributes"
+  printf 'data\n' >"$hub/f"
+  git_q -C "$hub" add .gitattributes f
+  git_q -C "$hub" commit -m f
+  git -C "$hub" config filter.x.clean "touch $tmp/local-ran; cat"
+  touch -t 202001010000 "$hub/f"
+  refused "has a filter program, which git status would run" hub_check "$hub"
+  [ ! -e "$tmp/local-ran" ] || fail "the filter program of the hub ran"
+  git -C "$hub" config --unset filter.x.clean
+  printf '[filter "x"]\n\tclean = touch %s/global-ran; cat\n' "$tmp" >"$tmp/global"
+  touch -t 202101010000 "$hub/f"
+  GIT_CONFIG_GLOBAL=$tmp/global hub_check "$hub" || fail "a hub with a global filter is refused"
+  [ ! -e "$tmp/global-ran" ] || fail "the global filter program ran"
+}
+
+# secret_in_work_tree_only: a clean hub whose secret.txt holds a fake token while its commit holds the line reversed
+# (a clean filter given to git add on its command line only). The file keeps the size and the old mtime that the index
+# holds, so git status trusts its stat data and calls it clean, and only the work tree scan sees the token.
+secret_in_work_tree_only() {
+  hub_repo
+  printf 'secret.txt filter=rev\n' >"$hub/.gitattributes"
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/secret.txt"
+  touch -t 202001010000 "$hub/secret.txt"
+  git_q -C "$hub" -c filter.rev.clean=rev add .gitattributes secret.txt
+  git_q -C "$hub" commit -m filtered
+}
+
+test_hub_secret_in_work_tree_only() {
+  local err
+  secret_in_work_tree_only
+  err=$(hub_check "$hub" 2>&1) && fail "a secret in the work tree only passes"
   assert_has "$err" "gitleaks finds a secret in a file of the hub $hub"
   assert_has "$err" "  secret.txt ("
 }
 
 test_hub_trailing_slash_names_file_in_hub() {
   local err
-  secret_behind_filter
-  err=$(hub_check "$hub/" 2>&1) && fail "a secret behind a clean filter passes"
+  secret_in_work_tree_only
+  err=$(hub_check "$hub/" 2>&1) && fail "a secret in the work tree only passes"
   assert_has "$err" "  secret.txt ("
   case $err in *"$hub/secret.txt"* | *"$hub//secret.txt"*) fail "the refusal prints the full path: $err" ;; esac
 }
@@ -693,6 +747,47 @@ test_scan_node_modules_only_no_finding() {
   printf 'module.exports = 1\n' >"$repo/node_modules/x/index.js"
   out=$(repo_scan "$repo" 2>&1) || fail "node_modules refuses: $out"
   assert_eq "" "$out"
+}
+
+test_scan_config_credentials() {
+  local err pw out
+  one_repo
+  git -C "$repo" config remote.origin.url https://github.com/quillmart/sample-node.git
+  git -C "$repo" config include.path /dev/null
+  git -C "$repo" config extensions.worktreeConfig true
+  out=$(repo_scan "$repo" 2>&1) || fail "a clean repo with an include and worktree config refuses: $out"
+  assert_eq "" "$out"
+  pw=s3c$((RANDOM + 1000))r3t
+  git -C "$repo" config remote.origin.url "https://user:$pw@github.com/quillmart/sample-node.git"
+  err=$(repo_scan "$repo" 2>&1) && fail "a remote URL with a password passes"
+  assert_has "$err" "the repo $repo has a remote URL with a user or password in .git/config (remote.*.url)"
+  case $err in *"$pw"*) fail "the refusal prints the password: $err" ;; esac
+  git -C "$repo" config remote.origin.url https://github.com/quillmart/sample-node.git
+  git -C "$repo" config "url.https://user:$pw@h/.insteadOf" https://h/
+  err=$(repo_scan "$repo" 2>&1) && fail "a URL rewrite with a password passes"
+  assert_has "$err" "has a URL rewrite with a user or password in .git/config (url.*.insteadof)"
+  case $err in *"$pw"*) fail "the refusal prints the subsection: $err" ;; esac
+  git -C "$repo" config --remove-section "url.https://user:$pw@h/"
+  git -C "$repo" config http.extraHeader 'Authorization: Bearer x'
+  refused "has an http extraHeader in .git/config (http.extraheader)" repo_scan "$repo"
+  git -C "$repo" config --unset http.extraHeader
+  git -C "$repo" config credential.helper store
+  refused "has a store credential helper in .git/config (credential.helper)" repo_scan "$repo"
+}
+
+test_scan_secret_in_git_folder() {
+  local err out
+  one_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$repo/.git/info/notes.txt"
+  err=$(repo_scan "$repo" 2>&1) && fail "a repo with a secret in .git passes"
+  assert_has "$err" "gitleaks finds a secret in the .git folder of the repo $repo"
+  assert_has "$err" "  .git/info/notes.txt ("
+  case $err in *dotgit*) fail "the refusal names the temp copy: $err" ;; esac
+  rm "$repo/.git/info/notes.txt"
+  # LFS objects are the content of committed files, as the object files are: the scan leaves them out.
+  mkdir -p "$repo/.git/lfs/objects/ab/cd"
+  printf 'token = "%s"\n' "$(fake_token)" >"$repo/.git/lfs/objects/ab/cd/abcd"
+  out=$(repo_scan "$repo" 2>&1) || fail "an LFS object with a secret refuses: $out"
 }
 
 test_scan_failure_refuses() {

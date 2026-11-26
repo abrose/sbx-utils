@@ -1454,6 +1454,19 @@ test_hub_project_without_env_refused() {
   no_state
 }
 
+# A literal value would make --repos do nothing and the template save a disk with a clone.
+# shellcheck disable=SC2016
+test_hub_project_env_literal_refused() {
+  local rc=0 err
+  yq -i '.env.TASK_REPOS = "alpha"' "$hub_file"
+  err=$("$sbx_task" new --yes hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *'  TASK_REPOS: ${{ env.args.repos }}'*) ;; *) fail "stderr: $err" ;; esac
+  case $err in *'TASK_BASE'*) fail "stderr names a line that is right: $err" ;; esac
+  assert_log_lacks "^env create"
+  no_state
+}
+
 test_ls_shows_repos() {
   export STUB_EXEC_OUT=ok
   "$sbx_task" new --yes --repos alpha,beta hub t1

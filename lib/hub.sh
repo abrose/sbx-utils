@@ -70,22 +70,25 @@ hub_each() {
   done
 }
 
-# hub_map_entry <seen file> <entry>: one name=url entry of the map.
+# hub_map_entry <seen file> <entry>: one name=url entry of the map. A bad entry can be a URL with a credential, so its
+# refusal names the entry by its position only; a name is printed only once it passes hub_name_ok. The seen file holds
+# the names of the entries before this one (hub_each stops at the first bad entry), so this is entry <lines + 1>.
 hub_map_entry() {
-  local name url
+  local name url pos
+  pos=$(($(wc -l <"$1") + 1))
   [ -n "$2" ] || {
     echo "the repo map has an empty entry; write it as name=url[,name=url...]" >&2
     return 1
   }
   [[ $2 == *=* ]] || {
-    echo "the repo map entry '$2' has no '='; write it as name=url[,name=url...]" >&2
+    echo "entry $pos of the map has no '='; write it as name=url[,name=url...]" >&2
     return 1
   }
   name=${2%%=*}
   url=${2#*=}
   hub_name_ok "$name" || {
-    echo "bad repo name in the map: '$name' (letters, digits, '.', '_' and '-', starting with a letter or digit," \
-      "not ending in .git)" >&2
+    echo "entry $pos of the map has a bad repo name (letters, digits, '.', '_' and '-', starting with a letter or" \
+      "digit, not ending in .git)" >&2
     return 1
   }
   ! grep -qxF -- "$name" "$1" || {
@@ -166,10 +169,11 @@ hub_userinfo() {
   return 0
 }
 
-# hub_config_bad <key> <value>: prints what an entry of the hub's .git/config would hand the VM (a credential, a config
-# file outside the hub, or a config file the checks do not read), or nothing for a fine entry. Every value and every
-# subsection (section.<subsection>.name) is checked for a URL with userinfo. git prints the section and the name in
-# lower case.
+# hub_config_bad <key> <value> [repo]: prints what an entry of the hub's .git/config would hand the VM (a credential, a
+# config file outside the hub, or a config file the checks do not read) or run during the check (a filter program), or
+# nothing for a fine entry. Every value and every subsection (section.<subsection>.name) is checked for a URL with
+# userinfo. git prints the section and the name in lower case. With repo, the rules for the repo of a one-repo project:
+# only the credentials, as its check runs no git status and reads no other config file.
 hub_config_bad() {
   local key=$1 val=$2 sub=""
   if [[ $key == *.*.* ]]; then
@@ -181,14 +185,24 @@ hub_config_bad() {
       echo "an http extraHeader"
       return
       ;;
-    include.path | includeif.*.path)
-      echo "an include of another config file"
-      return
-      ;;
-    extensions.worktreeconfig)
-      echo "per-worktree config (its config.worktree escapes the checks)"
-      return
-      ;;
+  esac
+  if [ "${3:-}" != repo ]; then
+    case $key in
+      include.path | includeif.*.path)
+        echo "an include of another config file"
+        return
+        ;;
+      extensions.worktreeconfig)
+        echo "per-worktree config (its config.worktree escapes the checks)"
+        return
+        ;;
+      filter.*.clean | filter.*.smudge | filter.*.process)
+        echo "a filter program, which git status would run"
+        return
+        ;;
+    esac
+  fi
+  case $key in
     credential.*helper)
       case $val in
         '!'*)
@@ -211,12 +225,43 @@ hub_config_bad() {
   esac
 }
 
+# hub_config_check <hub|repo> <path>: refuses the first entry of the local .git/config of the hub (or of the repo of a
+# one-repo project: hub_config_bad with repo) that hub_config_bad names, and a config that git cannot list. A
+# subsection can hold a URL with a credential, so the refusal shows a key with one as section.*.name.
+hub_config_check() {
+  local kind=$1 path=$2 list entry key val what="" shown rule=""
+  [ "$kind" = hub ] || rule=repo
+  list=$(mktemp) || return 1
+  if ! git -C "$path" config --local --null --list >"$list" 2>/dev/null; then
+    rm -f "$list"
+    echo "cannot read the .git/config of the $kind $path (git config failed)" >&2
+    return 1
+  fi
+  while IFS= read -r -d '' entry; do
+    key=${entry%%$'\n'*}
+    val=""
+    [[ $entry != *$'\n'* ]] || val=${entry#*$'\n'}
+    what=$(hub_config_bad "$key" "$val" "$rule")
+    [ -z "$what" ] || break
+  done <"$list"
+  rm -f "$list"
+  [ -n "$what" ] || return 0
+  shown=$key
+  [[ $key != *.*.* ]] || shown="${key%%.*}.*.${key##*.}"
+  echo "the $kind $path has $what in .git/config ($shown), and the VM can read it; remove it (git -C $path config" \
+    "--edit)" >&2
+  return 1
+}
+
 # hub_check <hub path>: the VM reads the whole hub, .git included (F23), so it must be a plain repo without a submodule,
 # and hold nothing that git does not track, no stash, no credential in .git/config, and no secret in its files, in .git
 # or in any commit of any ref or reflog. The checks pin their own git options: no setting or index bit of the hub can
 # hide a file. A .gitleaksignore at its top would hide findings of the scan (gitleaks reads it there), so it is refused.
-hub_check() {
-  local hub=$1 top out entry key val what shown
+# git runs with its global and system config off (hub_git_env), and the config of the hub is checked before git status
+# runs, so no filter program runs.
+hub_check() (
+  local hub=$1 top out
+  hub_git_env
   top=$(git -C "$hub" rev-parse --show-toplevel 2>/dev/null) || {
     echo "the hub $hub is not a git repo; make it one (git init) and commit its files" >&2
     return 1
@@ -230,6 +275,7 @@ hub_check() {
       "cannot see what the VM reads; make the hub a plain repo (git init)" >&2
     return 1
   }
+  hub_config_check hub "$hub" || return 1
   # A submodule has a work tree and a history of its own that git status settings can hide and the scan does not read.
   out=$(git -C "$hub" ls-files -s 2>&1) || {
     echo "cannot read the index of the hub $hub (git ls-files failed)" >&2
@@ -268,25 +314,12 @@ hub_check() {
       "(git init): a dropped stash stays readable in .git" >&2
     return 1
   }
-  while IFS= read -r -d '' entry; do
-    key=${entry%%$'\n'*}
-    val=""
-    [[ $entry != *$'\n'* ]] || val=${entry#*$'\n'}
-    what=$(hub_config_bad "$key" "$val")
-    [ -n "$what" ] || continue
-    # A subsection can hold a URL with a credential, so a key with one is shown without it.
-    shown=$key
-    [[ $key != *.*.* ]] || shown="${key%%.*}.*.${key##*.}"
-    echo "the hub $hub has $what in .git/config ($shown), and the VM can read it; remove it (git -C $hub config" \
-      "--edit)" >&2
-    return 1
-  done < <(git -C "$hub" config --local --null --list 2>/dev/null)
   if [ -e "$hub/.gitleaksignore" ] || [ -L "$hub/.gitleaksignore" ]; then
     echo "the hub $hub has a .gitleaksignore, which hides findings of the secret scan; remove it from the hub" >&2
     return 1
   fi
   hub_scan "$hub"
-}
+)
 
 # The exit of a gitleaks run with findings; any other status but 0 is a failed scan.
 hub_leaks_rc=3
@@ -311,9 +344,10 @@ hub_gitleaks() {
   return "$rc"
 }
 
-# hub_found <tmpd> <status> <hub> <headline> <advice> <jq line>: after hub_gitleaks: status 0 when the run was clean.
-# Else it prints the headline, each finding as the jq line (never the match) and the advice, or that the scan failed,
-# and returns 1. The jq line gets $hub (the hub path with a slash) and $dot (the folder of the .git copy with a slash).
+# hub_found <tmpd> <status> <hub> <headline> <advice> <jq line> [repo]: after hub_gitleaks: status 0 when the run was
+# clean. Else it prints the headline, each finding as the jq line (never the match) and the advice, or that the scan
+# of the hub (or of the repo) failed, and returns 1. The jq line gets $hub (the path with a slash) and $dot (the folder
+# of the .git copy with a slash).
 hub_found() {
   local found=""
   [ "$2" -ne 0 ] || return 0
@@ -321,7 +355,7 @@ hub_found() {
     found=$(jq -r --arg hub "${3%/}/" --arg dot "$1/scan/dotgit/" ".[] | $6" "$1/report.json" 2>/dev/null) || found=""
   fi
   [ -n "$found" ] || {
-    echo "gitleaks could not scan the hub $3 (exit $2); check that 'gitleaks version' works, then try again" >&2
+    echo "gitleaks could not scan the ${7:-hub} $3 (exit $2); check that 'gitleaks version' works, then try again" >&2
     return 1
   }
   echo "$4" >&2
@@ -340,7 +374,8 @@ hub_history_copy() {
   local hub=$1 copy=$2 version key val n_hub n_copy e
   mkdir "$copy" || return 1
   for e in "$hub/.git"/*; do
-    case ${e##*/} in config | config.worktree | info) continue ;; esac
+    # Dot names are left out here too: a caller with dotglob on gets them from the glob.
+    case ${e##*/} in config | config.worktree | info | .*) continue ;; esac
     cp -RP "$e" "$copy/" 2>/dev/null || return 1
   done
   version=$(git -C "$hub" config --local core.repositoryformatversion) || version=0
@@ -379,6 +414,23 @@ hub_copy_objects() {
   done <"$3"
 }
 
+# hub_dotgit_copy <path> <tmpd> [entry...]: copies the files of <path>/.git into <tmpd>/scan/dotgit (which exists) for a
+# dir scan: every entry, dot names included, but the object and pack files (hub_copy_objects) and the named top
+# entries of .git. A neutral name, as gitleaks dir skips any path named .git. Links are copied as links.
+hub_dotgit_copy() (
+  local git=$1/.git tmpd=$2 e skip
+  shift 2
+  shopt -s dotglob nullglob
+  for e in "$git"/*; do
+    [ "$e" != "$git/objects" ] || continue
+    for skip in "$@"; do
+      [ "$e" != "$git/$skip" ] || continue 2
+    done
+    cp -RP "$e" "$tmpd/scan/dotgit/" || return 1
+  done
+  hub_copy_objects "$git" "$tmpd/scan/dotgit" "$tmpd/objects.list"
+)
+
 # hub_git_env: for the subshell of a scan: git's global and system config off, no replace refs, no git variable of the
 # owner that points git elsewhere or runs a program.
 hub_git_env() {
@@ -398,7 +450,7 @@ hub_git_env() {
 # The jq lines use the jq variables $hub and $dot (hub_found passes them with --arg).
 # shellcheck disable=SC2016
 hub_scan() (
-  local hub=$1 tmpd rc=0 advice e
+  local hub=$1 tmpd rc=0 advice
   command -v gitleaks >/dev/null 2>&1 || {
     echo "gitleaks not found; the hub needs a secret scan: install gitleaks (brew install gitleaks)" >&2
     return 1
@@ -419,15 +471,7 @@ hub_scan() (
   advice+=" objects readable in .git"
   hub_found "$tmpd" "$rc" "$hub" "gitleaks finds a secret in the hub $hub, and the VM can read all of its history:" \
     "$advice" '"  \(.Commit[0:12]) \(.File) (\(.RuleID))"' || return 1
-  shopt -s dotglob nullglob
-  for e in "$hub/.git"/*; do
-    [ "$e" != "$hub/.git/objects" ] || continue
-    cp -RP "$e" "$tmpd/scan/dotgit/" || {
-      echo "cannot copy the .git of the hub $hub for the secret scan" >&2
-      return 1
-    }
-  done
-  hub_copy_objects "$hub/.git" "$tmpd/scan/dotgit" "$tmpd/objects.list" || {
+  hub_dotgit_copy "$hub" "$tmpd" || {
     echo "cannot copy the .git of the hub $hub for the secret scan" >&2
     return 1
   }
@@ -513,12 +557,15 @@ repo_ignore_check() {
   }
 }
 
-# repo_scan <repo>: for a one-repo isolated project in clone mode: the VM reads the whole repo, untracked and ignored
-# files too (F23), and build output there is normal, so there is no clean check. One gitleaks dir run (pinned as in
-# hub_scan); a finding in a file that git tracks and that is unchanged against HEAD is ignored (it is in the history the
-# owner knows), a finding in any other file (untracked, ignored, or tracked with a change) refuses with its path and
-# rule id. A failed scan refuses. Then it warns about each untracked or ignored
-# file whose name starts with .env, at most 10. Never follows a link, never writes outside its temp folder.
+# repo_scan <repo>: for a one-repo isolated project in clone mode: the VM reads the whole repo, .git, untracked and
+# ignored files too (F23), and build output there is normal, so there is no clean check. First the credential rules of
+# the hub over the repo's local .git/config (hub_config_check repo: a user or password in a URL, an extraHeader, an
+# inline or store credential helper). Then a gitleaks dir run over the repo (pinned as in hub_scan): a finding in a
+# file that git tracks and that is unchanged against HEAD is ignored (it is in the history the owner knows), a finding
+# in any other file (untracked, ignored, or tracked with a change) refuses with its path and rule id. Then a gitleaks
+# dir run over a copy of the files of .git as in hub_scan, without the object and pack files and without lfs (both
+# hold the content of commits); any finding there refuses. A failed scan refuses. Then it warns about each untracked or
+# ignored file whose name starts with .env, at most 10. Never follows a link, never writes outside its temp folder.
 # shellcheck disable=SC2016
 repo_scan() (
   local repo=${1%/} tmpd file rule total=0 found="" n=0 path rc=0
@@ -527,11 +574,12 @@ repo_scan() (
     return 1
   }
   hub_git_env
+  hub_config_check repo "$repo" || return 1
   repo_ignore_check "$repo" || return 1
   tmpd=$(mktemp -d)
   trap 'rm -rf "$tmpd"' EXIT
   printf '[extend]\nuseDefault = true\n' >"$tmpd/gitleaks.toml"
-  mkdir "$tmpd/ignore"
+  mkdir -p "$tmpd/ignore" "$tmpd/scan/dotgit"
   hub_gitleaks "$tmpd" dir "$repo" || rc=$?
   if [ "$rc" -eq "$hub_leaks_rc" ]; then
     # A NUL ends each value: a file name can hold any other byte.
@@ -556,6 +604,20 @@ repo_scan() (
       "stash or revert the change (a filter such as git-crypt or LFS can keep a different file on disk than in git):" \
       "the VM reads every file of a clone-mode repo" >&2
     return 1
+  fi
+  # A .git that is a file or a link (a linked worktree, a separate git dir) points out of the repo, where the VM reads
+  # nothing.
+  if [ -d "$repo/.git" ] && [ ! -L "$repo/.git" ]; then
+    hub_dotgit_copy "$repo" "$tmpd" lfs || {
+      echo "cannot copy the .git of the repo $repo for the secret scan" >&2
+      return 1
+    }
+    rc=0
+    hub_gitleaks "$tmpd" dir "$tmpd/scan" || rc=$?
+    hub_found "$tmpd" "$rc" "$repo" \
+      "gitleaks finds a secret in the .git folder of the repo $repo, and the VM can read it:" \
+      "remove it and rotate it (a config value: git -C $repo config --edit)" \
+      '"  .git/\(.File | ltrimstr($dot)) (\(.RuleID))"' repo || return 1
   fi
   # --others without --exclude-standard lists the untracked and the ignored files.
   repo_git "$repo" ls-files -z --others >"$tmpd/others" 2>/dev/null || {
