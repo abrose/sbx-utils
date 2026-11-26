@@ -330,14 +330,19 @@ hub_found() {
   return 1
 }
 
-# hub_history_copy <hub> <copy>: copies the hub's .git (objects and logs included, links kept as links) to <copy> with
-# a minimal config: the format version, bare, the extensions (they define how refs and objects are stored), and no
-# attributes file. No info/attributes and no info/grafts either. Then it checks that git reads every object of the
-# copy and sees as many commits as in the hub; a copy that git cannot read would make gitleaks scan nothing and exit 0.
+# hub_history_copy <hub> <copy>: copies the hub's .git (objects and logs included, links kept as links) to <copy>, but
+# not its config, config.worktree, info (attributes, grafts) or dot files (a .gitleaksignore). The copy gets a minimal
+# config of its own: the format version, bare, the extensions (they define how refs and objects are stored), and no
+# attributes file. The copy is built by leaving entries out, never by a delete or a write in a copied entry: a copied
+# entry can be a link out of the hub. Then it checks that git reads every object of the copy and sees as many commits
+# as in the hub; a copy that git cannot read would make gitleaks scan nothing and exit 0.
 hub_history_copy() {
-  local hub=$1 copy=$2 version key val n_hub n_copy
-  cp -RP "$hub/.git" "$copy" 2>/dev/null || return 1
-  rm -f "$copy/info/attributes" "$copy/info/grafts" "$copy/config.worktree"
+  local hub=$1 copy=$2 version key val n_hub n_copy e
+  mkdir "$copy" || return 1
+  for e in "$hub/.git"/*; do
+    case ${e##*/} in config | config.worktree | info) continue ;; esac
+    cp -RP "$e" "$copy/" 2>/dev/null || return 1
+  done
   version=$(git -C "$hub" config --local core.repositoryformatversion) || version=0
   printf '[core]\n\trepositoryformatversion = %s\n\tbare = true\n\tattributesFile = /dev/null\n' "$version" \
     >"$copy/config"
@@ -350,17 +355,28 @@ hub_history_copy() {
   [ "$n_hub" = "$n_copy" ]
 }
 
-# hub_drop_objects <objects folder>: deletes the loose object files (<2 hex>/<hex>) and the pack files of a copy of
-# .git/objects. They are compressed, and the history scan reads them. Any other file stays for the .git dir scan.
-hub_drop_objects() {
-  local f
-  for f in "$1"/[0-9a-f][0-9a-f]/* "$1"/pack/pack-*; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    if [[ ${f##*/} =~ ^([0-9a-f]{38}|[0-9a-f]{62})$ ]] ||
-      [[ ${f##*/} =~ ^pack-([0-9a-f]{40}|[0-9a-f]{64})\.(pack|idx|rev|bitmap|keep|promisor|mtimes)$ ]]; then
-      rm -f "$f"
+# hub_object_file <path in objects>: status 0 for a loose object file (<2 hex>/<38 or 62 hex>) or a pack file
+# (pack/pack-<hash>.<pack|idx|rev|bitmap|keep|promisor|mtimes>). They are compressed, and the history scan reads them.
+hub_object_file() {
+  [[ $1 =~ ^[0-9a-f]{2}/([0-9a-f]{38}|[0-9a-f]{62})$ ]] ||
+    [[ $1 =~ ^pack/pack-([0-9a-f]{40}|[0-9a-f]{64})\.(pack|idx|rev|bitmap|keep|promisor|mtimes)$ ]]
+}
+
+# hub_copy_objects <.git> <copy of .git> <list file>: copies <.git>/objects to <copy of .git>/objects without the
+# object and pack files (hub_object_file); any other file stays for the .git dir scan. find -P never follows a link, so
+# a linked folder is copied as a link and not walked, and nothing is deleted: the copy only leaves entries out.
+hub_copy_objects() {
+  local src=$1/objects dst=$2/objects path rel
+  find -P "$src" -print0 >"$3" || return 1
+  while IFS= read -r -d '' path; do
+    rel=${path#"$src"}
+    rel=${rel#/}
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+      mkdir -p "$dst${rel:+/$rel}" || return 1
+    elif ! hub_object_file "$rel"; then
+      cp -RP "$path" "$dst${rel:+/$rel}" || return 1
     fi
-  done
+  done <"$3"
 }
 
 # hub_scan <hub>: three pinned gitleaks runs, with git's global and system config off.
@@ -399,12 +415,16 @@ hub_scan() (
     "$advice" '"  \(.Commit[0:12]) \(.File) (\(.RuleID))"' || return 1
   shopt -s dotglob nullglob
   for e in "$hub/.git"/*; do
+    [ "$e" != "$hub/.git/objects" ] || continue
     cp -RP "$e" "$tmpd/scan/dotgit/" || {
       echo "cannot copy the .git of the hub $hub for the secret scan" >&2
       return 1
     }
   done
-  hub_drop_objects "$tmpd/scan/dotgit/objects"
+  hub_copy_objects "$hub/.git" "$tmpd/scan/dotgit" "$tmpd/objects.list" || {
+    echo "cannot copy the .git of the hub $hub for the secret scan" >&2
+    return 1
+  }
   rc=0
   hub_gitleaks "$tmpd" dir "$tmpd/scan" || rc=$?
   advice="remove it and rotate it (a config value: git -C $hub config --edit); for one that git wrote (logs, refs),"

@@ -270,6 +270,15 @@ secret_in_history() {
   git_q -C "$hub" commit -m del
 }
 
+# gitleaks git reads a .gitleaksignore at the top of the repo it scans, so one in .git must not reach the history copy.
+test_hub_secret_hidden_by_gitleaksignore_in_git_folder() {
+  secret_in_history
+  gitleaks git "$hub" --no-banner --redact --report-format json --report-path "$tmp/r.json" >/dev/null 2>&1 || :
+  jq -r '.[].Fingerprint' "$tmp/r.json" >"$hub/.git/.gitleaksignore"
+  [ -s "$hub/.git/.gitleaksignore" ] || fail "no fingerprint to ignore"
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+}
+
 test_hub_secret_hidden_by_color() {
   secret_in_history
   git -C "$hub" config color.ui always
@@ -359,6 +368,52 @@ test_hub_secret_in_objects_folder() {
   err=$(hub_check "$hub" 2>&1) && fail "a hub with a secret in .git/objects passes"
   assert_has "$err" "gitleaks finds a secret in the .git folder of the hub $hub"
   assert_has "$err" "  .git/objects/notes.txt ("
+}
+
+# outside_link <path in .git>: moves that path of the hub's .git to $tmp/outside and puts a link to it in its place.
+outside_link() {
+  local to=$tmp/outside/${1//\//_}
+  mkdir -p "$tmp/outside"
+  mv "$hub/.git/$1" "$to"
+  ln -s "$to" "$hub/.git/$1"
+}
+
+# outside_files: each file under $tmp/outside with its checksum, so a test sees a file that a check deleted or changed.
+outside_files() {
+  find "$tmp/outside" -type f -exec cksum {} + | sort
+}
+
+# A folder of .git/objects can be a link to a folder outside the hub. git reads the objects through it and so does
+# the history scan, so the hub passes. The check copies the link as a link and deletes nothing behind it.
+test_hub_linked_object_folders_left_alone() {
+  local blob before
+  hub_repo
+  git_q -C "$hub" gc
+  printf 'more\n' >>"$hub/CLAUDE.md"
+  git_q -C "$hub" commit -am more
+  blob=$(git -C "$hub" rev-parse HEAD:CLAUDE.md)
+  outside_link objects/pack
+  outside_link "objects/${blob:0:2}"
+  before=$(outside_files)
+  assert_has "$before" "objects_pack/pack-"
+  assert_has "$before" "objects_${blob:0:2}/${blob:2}"
+  hub_check "$hub" || fail "a clean hub with linked object folders is refused"
+  assert_eq "$before" "$(outside_files)"
+}
+
+# .git/info and .git/config can be links to a folder and a file outside the hub. The history copy leaves both out
+# (it writes a config of its own), so it neither deletes info/attributes behind the link nor writes into the config.
+test_hub_linked_info_and_config_left_alone() {
+  local before
+  hub_repo
+  mkdir -p "$hub/.git/info"
+  printf '*.bin binary\n' >"$hub/.git/info/attributes"
+  outside_link info
+  outside_link config
+  before=$(outside_files)
+  assert_has "$before" "info/attributes"
+  hub_check "$hub" || fail "a clean hub with a linked info folder and config is refused"
+  assert_eq "$before" "$(outside_files)"
 }
 
 test_hub_unreadable_object_refuses() {
