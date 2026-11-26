@@ -210,6 +210,7 @@ credential.https://u:p@h.helper|osxkeychain|credential URL with a user or passwo
 include.path|/srv/other.gitconfig|has an include of another config file in .git/config (include.path)
 includeIf.gitdir:/srv/.path|/srv/other.gitconfig|has an include of another config file in .git/config (includeif.*.path)
 http.proxy|http://user:pw@proxy:8080|has a URL with a user or password in .git/config (http.proxy)
+http.proxy|user:pw@proxy:8080|has a URL with a user or password in .git/config (http.proxy)
 http.https://h/.proxy|http://user:pw@proxy:8080|has a URL with a user or password in .git/config (http.*.proxy)
 remote.origin.proxy|http://user:pw@proxy:8080|has a remote URL with a user or password in .git/config (remote.*.proxy)
 lfs.url|https://user:pw@h/lfs|has a URL with a user or password in .git/config (lfs.url)
@@ -317,8 +318,9 @@ test_hub_secret_in_git_folder() {
   case $err in *dotgit*) fail "the refusal names the temp copy: $err" ;; esac
 }
 
-test_hub_secret_behind_clean_filter() {
-  local err
+# secret_behind_filter: a clean hub whose secret.txt holds a fake token behind a clean filter, so git status calls the
+# file clean and only the work tree scan sees the token.
+secret_behind_filter() {
   hub_repo
   git -C "$hub" config filter.rev.clean rev
   git -C "$hub" config filter.rev.smudge rev
@@ -326,9 +328,37 @@ test_hub_secret_behind_clean_filter() {
   printf 'token = "%s"\n' "$(fake_token)" >"$hub/secret.txt"
   git_q -C "$hub" add .gitattributes secret.txt
   git_q -C "$hub" commit -m filtered
+}
+
+test_hub_secret_behind_clean_filter() {
+  local err
+  secret_behind_filter
   err=$(hub_check "$hub" 2>&1) && fail "a secret behind a clean filter passes"
   assert_has "$err" "gitleaks finds a secret in a file of the hub $hub"
   assert_has "$err" "  secret.txt ("
+}
+
+test_hub_trailing_slash_names_file_in_hub() {
+  local err
+  secret_behind_filter
+  err=$(hub_check "$hub/" 2>&1) && fail "a secret behind a clean filter passes"
+  assert_has "$err" "  secret.txt ("
+  case $err in *"$hub/secret.txt"* | *"$hub//secret.txt"*) fail "the refusal prints the full path: $err" ;; esac
+}
+
+test_hub_secret_hidden_by_replace_ref() {
+  secret_in_history
+  git -C "$hub" replace "$(git -C "$hub" rev-parse HEAD~1)" "$(git -C "$hub" rev-parse HEAD~2)"
+  refused "gitleaks finds a secret in the hub $hub" hub_check "$hub"
+}
+
+test_hub_secret_in_objects_folder() {
+  local err
+  hub_repo
+  printf 'token = "%s"\n' "$(fake_token)" >"$hub/.git/objects/notes.txt"
+  err=$(hub_check "$hub" 2>&1) && fail "a hub with a secret in .git/objects passes"
+  assert_has "$err" "gitleaks finds a secret in the .git folder of the hub $hub"
+  assert_has "$err" "  .git/objects/notes.txt ("
 }
 
 test_hub_unreadable_object_refuses() {

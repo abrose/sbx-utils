@@ -149,10 +149,16 @@ hub_list() {
   [ "$(wc -l <<<"$1")" -le 10 ] || echo "  and $(($(wc -l <<<"$1") - 10)) more" >&2
 }
 
-# hub_userinfo <url>: status 0 when the URL holds a password, or a user on any scheme but ssh.
+# hub_userinfo <url>: status 0 when the URL holds a password, or a user on any scheme but ssh. Without a scheme
+# (git and curl take a proxy as [user[:password]@]host[:port]), a user:password@ before the first / counts too; the
+# scp form user@host:path does not, because its : comes after the @.
 hub_userinfo() {
   local rest auth
-  [[ $1 == *://* ]] || return 1
+  if [[ $1 != *://* ]]; then
+    auth=${1%%/*}
+    [[ $auth == *@* && ${auth%%@*} == *:* ]]
+    return
+  fi
   rest=${1#*://}
   auth=${rest%%/*}
   [[ $auth == *@* ]] || return 1
@@ -312,7 +318,7 @@ hub_found() {
   local found=""
   [ "$2" -ne 0 ] || return 0
   if [ "$2" -eq "$hub_leaks_rc" ]; then
-    found=$(jq -r --arg hub "$3/" --arg dot "$1/scan/dotgit/" ".[] | $6" "$1/report.json" 2>/dev/null) || found=""
+    found=$(jq -r --arg hub "${3%/}/" --arg dot "$1/scan/dotgit/" ".[] | $6" "$1/report.json" 2>/dev/null) || found=""
   fi
   [ -n "$found" ] || {
     echo "gitleaks could not scan the hub $3 (exit $2); check that 'gitleaks version' works, then try again" >&2
@@ -326,12 +332,12 @@ hub_found() {
 
 # hub_history_copy <hub> <copy>: copies the hub's .git (objects and logs included, links kept as links) to <copy> with
 # a minimal config: the format version, bare, the extensions (they define how refs and objects are stored), and no
-# attributes file. No info/attributes either. Then it checks that git reads every object of the copy and sees as many
-# commits as in the hub; a copy that git cannot read would make gitleaks scan nothing and exit 0.
+# attributes file. No info/attributes and no info/grafts either. Then it checks that git reads every object of the
+# copy and sees as many commits as in the hub; a copy that git cannot read would make gitleaks scan nothing and exit 0.
 hub_history_copy() {
   local hub=$1 copy=$2 version key val n_hub n_copy
   cp -RP "$hub/.git" "$copy" 2>/dev/null || return 1
-  rm -f "$copy/info/attributes" "$copy/config.worktree"
+  rm -f "$copy/info/attributes" "$copy/info/grafts" "$copy/config.worktree"
   version=$(git -C "$hub" config --local core.repositoryformatversion) || version=0
   printf '[core]\n\trepositoryformatversion = %s\n\tbare = true\n\tattributesFile = /dev/null\n' "$version" \
     >"$copy/config"
@@ -344,12 +350,26 @@ hub_history_copy() {
   [ "$n_hub" = "$n_copy" ]
 }
 
+# hub_drop_objects <objects folder>: deletes the loose object files (<2 hex>/<hex>) and the pack files of a copy of
+# .git/objects. They are compressed, and the history scan reads them. Any other file stays for the .git dir scan.
+hub_drop_objects() {
+  local f
+  for f in "$1"/[0-9a-f][0-9a-f]/* "$1"/pack/pack-*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    if [[ ${f##*/} =~ ^([0-9a-f]{38}|[0-9a-f]{62})$ ]] ||
+      [[ ${f##*/} =~ ^pack-([0-9a-f]{40}|[0-9a-f]{64})\.(pack|idx|rev|bitmap|keep|promisor|mtimes)$ ]]; then
+      rm -f "$f"
+    fi
+  done
+}
+
 # hub_scan <hub>: three pinned gitleaks runs, with git's global and system config off.
 # 1. The history: every commit of every ref and reflog, on a copy of .git with a minimal config (hub_history_copy). No
 #    setting of the hub or of the owner (color, attributes, diff drivers) reaches git log, and the log options read
-#    each diff as plain text without color, textconv or an external diff.
-# 2. The files of .git but its objects (config, hooks, info, logs, stray files), as a copy under a neutral name:
-#    gitleaks dir skips any path named .git, also through a link.
+#    each diff as plain text without color, textconv or an external diff. Replace refs and grafts are off, so git log
+#    shows each commit as it is stored.
+# 2. The files of .git but its object and pack files (config, hooks, info, logs, stray files, also under objects/), as
+#    a copy under a neutral name: gitleaks dir skips any path named .git, also through a link.
 # 3. The work tree: a clean filter can make git status call a file clean while the file holds what the commit lacks.
 # The jq lines use the jq variables $hub and $dot (hub_found passes them with --arg).
 # shellcheck disable=SC2016
@@ -359,7 +379,7 @@ hub_scan() (
     echo "gitleaks not found; the hub needs a secret scan: install gitleaks (brew install gitleaks)" >&2
     return 1
   }
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG \
     GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_ATTR_SOURCE GIT_EXTERNAL_DIFF
   tmpd=$(mktemp -d)
@@ -379,11 +399,12 @@ hub_scan() (
     "$advice" '"  \(.Commit[0:12]) \(.File) (\(.RuleID))"' || return 1
   shopt -s dotglob nullglob
   for e in "$hub/.git"/*; do
-    [ "${e##*/}" = objects ] || cp -RP "$e" "$tmpd/scan/dotgit/" || {
+    cp -RP "$e" "$tmpd/scan/dotgit/" || {
       echo "cannot copy the .git of the hub $hub for the secret scan" >&2
       return 1
     }
   done
+  hub_drop_objects "$tmpd/scan/dotgit/objects"
   rc=0
   hub_gitleaks "$tmpd" dir "$tmpd/scan" || rc=$?
   advice="remove it and rotate it (a config value: git -C $hub config --edit); for one that git wrote (logs, refs),"
