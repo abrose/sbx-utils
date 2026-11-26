@@ -149,8 +149,9 @@ holds placeholders only, and the real values go through sbx-broker.
 ### 5. Write the files and show each one
 
 1. Write `.sbx-instance`, then `sbxenv.yaml` from [the template](../templates/sbxenv.yaml) (a hub project:
-   [the hub template](../templates/hub-sbxenv.yaml)), with the kit lines of step 2. The only `secrets`, `bindings` and `lifecycle` lines are those of a kit row; a secret command names its
-   program by its absolute path and never holds a value.
+   [the hub template](../templates/hub-sbxenv.yaml)), with the kit lines of step 2. The only `secrets`, `bindings`
+   and `lifecycle` lines are those of a kit row; a secret command names its program by its absolute path and never
+   holds a value.
 2. With sbx-broker: the namespace (topic [broker](broker.md)).
 3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle`, or with
    `sbx-kit-github`, means: every create runs without `--yes`, and sbx asks the owner.

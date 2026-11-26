@@ -10,17 +10,19 @@
 # shellcheck disable=SC2016
 set -euo pipefail
 
+if [ ! -t 0 ]; then
+  echo "Owner-run: the create shows the sbx prompt for the GitHub kit; answer it in your terminal." >&2
+  exit 2
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 sbx_task=$root/bin/sbx-task
 kit_repos=$(cd "${SBX_KIT_REPOS:-$root/../sbx-kit-repos}" && pwd -P) || {
   echo "no clone of sbx-kit-repos: set SBX_KIT_REPOS" >&2
   exit 1
 }
-github_pin=ccd65013401fa13a1a8d2a6d605e7157831a00d6 # the pin of topics/kits.md
-if [ ! -t 0 ]; then
-  echo "Owner-run: the create shows the sbx prompt for the GitHub kit; answer it in your terminal." >&2
-  exit 2
-fi
+# The pin of sbx-kit-github in skill/sbx-utils/topics/kits.md; a change there needs the same change here (no test
+# compares them).
+github_pin=ccd65013401fa13a1a8d2a6d605e7157831a00d6
 a=sbx-kits-contrib # the two public repos of the owner docker
 b=code-of-conduct
 project=check-hub
@@ -39,9 +41,17 @@ in_project() {
 }
 
 cleanup() {
-  # No --yes: sbx-task refuses it for this project file, so sbx may ask here too.
-  "$sbx_task" rm --force "$task_a" >/dev/null 2>&1 || true
-  "$sbx_task" rm --force "$task_b" >/dev/null 2>&1 || true
+  local left name
+  # No --yes: sbx-task refuses it for this project file, so sbx may ask here. No redirect: the owner sees every prompt.
+  "$sbx_task" rm --force "$task_a" || true
+  "$sbx_task" rm --force "$task_b" || true
+  # A failed rm leaves its sandbox, and the temp folder below holds its task record: name each leftover first.
+  if [ -d "$SBX_PROJECTS/$project" ] && left=$(in_project sbx ls 2>/dev/null); then
+    while read -r name _; do
+      [[ $name == check-hub-* ]] || continue
+      echo "leftover sandbox $name: remove it by hand" >&2
+    done <<<"$left"
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -87,10 +97,12 @@ refuses() {
 
 # removed <task>: rm passes, the sandbox is gone, and the hub holds the saved branches.
 removed() {
-  local t=$1 rc=0 out
-  out=$("$sbx_task" rm "$t" 2>&1) || rc=$?
-  [ "$rc" -eq 0 ] || fail "rm $t after the push (exit $rc: $out)"
-  ! in_project sbx ls | awk '{print $1}' | grep -qx "$t" || fail "$t is gone"
+  local t=$1 ls_out
+  # No capture: this rm reaches the sbx prompt, and the owner must see it. (A refusal exits before any sbx prompt:
+  # in cmd_rm of bin/sbx-task the unpushed-work check runs before 'sbx env rm', so refuses() may capture.)
+  "$sbx_task" rm "$t" || fail "rm $t after the push"
+  ls_out=$(in_project sbx ls) || fail "cannot list the sandboxes (sbx ls failed)"
+  ! awk '{print $1}' <<<"$ls_out" | grep -qx "$t" || fail "$t is gone"
   [ -n "$(git -C "$hub" for-each-ref "refs/sandboxes/$t/")" ] || fail "the hub has no refs/sandboxes/$t/"
   pass "rm $t after the push, $t is gone, the hub holds refs/sandboxes/$t/"
 }

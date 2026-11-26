@@ -192,6 +192,7 @@ credential: they name a path, a rule id or a repo name.
 | Message (starts or contains) | Means | Fix, by the owner |
 |---|---|---|
 | `gitleaks finds a secret in a file of the repo ... that git does not track or that has a change not committed` | A secret in an untracked or ignored file, or in a tracked file whose disk content differs from the commit (also a git-crypt or LFS file) | Remove the secret and rotate it, or move the file out of the repo; commit, stash or revert the change. A repo with many such files: a hub |
+| `gitleaks could not scan the repo` | The scan failed (gitleaks broken or not found), so nothing was checked | `gitleaks version`, then try again. No `git fsck` here: the repo is not a hub |
 | `has a .gitleaksignore that is a link, that git does not track ...` | The ignore file could hide findings | Remove it, or commit it as a plain file |
 | `.gitleaksignore of the repo ... has entries that the check cannot trust` | An entry names a file that is not committed, or has an odd form | Remove those entries. A committed `.gitleaksignore` with plain entries for committed files is allowed |
 | `warning: <path> is readable in the VM` | A `.env*` file that is untracked or ignored. No refusal: gitleaks misses a plain `DB_PASSWORD=...` | Tell the owner the VM can read it. Propose a hub: `files/<repo>/.env` with placeholders, values through sbx-broker |
