@@ -7,13 +7,14 @@ nothing and change no setting.
 
 | You run | It passes when | Gap: the owner runs |
 |---|---|---|
-| `command -v yq jq git gitleaks shellcheck sbx-instance sbx-broker sbx-task sbx-report-check` | each prints a path | The missing tool: `brew install <tool>` for `yq`, `jq`, `gitleaks`, `shellcheck`; `./install.sh` in the clone of [sbx-instances](https://github.com/abrose/sbx-instances); `go install ./cmd/sbx-broker` in the clone of [sbx-broker](https://github.com/abrose/sbx-broker); `./install.sh --skills <claude config folder>` in the clone of sbx-utils |
+| `command -v yq jq git gitleaks shellcheck sbx-instance sbx-broker sbx-task sbx-agent sbx-report-check` | each prints a path | The missing tool: `brew install <tool>` for `yq`, `jq`, `gitleaks`, `shellcheck`; `./install.sh` in the clone of [sbx-instances](https://github.com/abrose/sbx-instances); `go install ./cmd/sbx-broker` in the clone of [sbx-broker](https://github.com/abrose/sbx-broker); `./install.sh --skills <claude config folder>` in the clone of sbx-utils |
 | `readlink "$(command -v sbx)"` | it prints a path that ends in `/sbx-instances/bin/sbx`; no output (the first `sbx` is no link) or any other path fails | `./install.sh` of sbx-instances, then `rehash` (zsh) or `hash -r` (bash) in each open shell |
 | `sbx-instance list` | it lists the instance that the project uses | `sbx-instance add <instance>`: the wizard signs the instance in to Docker and sets its network policy |
 | `sbx-instance check` | only `PASS` lines | the repair that the `FAIL` line names, often `sbx-instance add <instance>` |
 | `sbx-instance run <instance> -- template ls` | it lists `sbx-stack-base:0` | `bash build.sh --load` in the clone of [sbx-stack-base](https://github.com/abrose/sbx-stack-base) (`bash build.sh` when the Mac has no built image yet) |
 | `sbx-instance run <instance> -- settings ls` | `kit.allowedSources` holds `git+https://github.com/abrose/` | `sbx-instance run <instance> -- settings set kit.allowedSources '<JSON list>'`, with the entries the list holds now plus `"git+https://github.com/abrose/"` |
 | `launchctl list`, its line of `io.github.abrose.sbx-broker` (only for a project with sbx-broker) | the line is there, with a process id in its first column | `sbx-broker install`, from a shell whose `PATH` finds the secret store CLI |
+| `sbx-agent status` in the project folder (only for a project with `sbx-kit-gitlab` or an SSH URL in its map) | it exits 0 | `sbx-agent install` once, then the commands it prints; `sbx-agent load <key file>` once per workday |
 | `test -x <sbx-kit-docker clone>/host/sbx-docker-mirror` (only for a project with `sbx-kit-docker`) | it exits 0 | `git clone https://github.com/abrose/sbx-kit-docker.git` into a folder that no sandbox can write |
 
 The Claude login belongs to the instance. When Claude in a sandbox says `Not logged in`, the owner runs `/login` in
@@ -28,10 +29,13 @@ Ask the owner, one question at a time:
 1. **The project name.** It becomes the folder name: lower case letters, digits and `-`, starting with a letter or a
    digit, at most 37 characters (the template task `<project>-tpl` must fit in 41).
 2. **The instance.** A name from `sbx-instance list`.
-3. **The repos.** One repo: its path on the Mac. Several repos: the origin URL of each (the VM clones them; see
+3. **The repos.** One repo: its path on the Mac. One repo that is not on the Mac (for example on GitLab): a hub
+   with one map entry. Several repos: the origin URL of each (the VM clones them; see
    "A project with several repos: the hub"). A repo on GitHub gets a map entry. A GitLab repo gets the SSH entry
    `<repo>=git@<host>:<group>/<repo>.git` and the kit `sbx-kit-gitlab` ([kits](kits.md)). Ask for the GitLab host and
-   its SSH host keys (from the admin of the host, or its published list). One GitLab host per sandbox.
+   its SSH host keys (from the admin of the host, or its published list). One GitLab host per sandbox. Never write
+   host keys from memory and never invent key bytes: leave `<type> <base64>` in the file and ask the owner for the
+   keys that the host publishes.
 4. **The language stack and the layers.** Node, Docker, GitHub, GitLab, a browser for website tests, a Claude account of its
    own. Each layer must be a row of [kits](kits.md).
 5. **The workspace mode.** Isolated is the default, for one repo and for several. Several repos: isolated mode on a
@@ -39,8 +43,8 @@ Ask the owner, one question at a time:
    the folder that holds the repos, after you name its risk (below).
 6. **Secrets and their source commands.** The name of each secret and the command that prints it on the Mac
    (`gopass show -o <path>`, `op read <ref>`, `security find-generic-password -w ...`). Never the value.
-7. **Where each secret goes.** A secret that a kit row of [kits](kits.md) covers (the GitHub token, a Claude token)
-   (the GitHub token, the GitLab token, a Claude token) goes the way that row says. Every other secret goes through sbx-broker, which swaps headers too (topic
+7. **Where each secret goes.** A secret that a kit row of [kits](kits.md) covers (the GitHub token, the GitLab token, a Claude token)
+   goes the way that row says. Every other secret goes through sbx-broker, which swaps headers too (topic
    [broker](broker.md)). When the broker cannot carry it either, write a report. Never a `secrets` or `bindings`
    block of your own in the project file.
 8. **Ports.** The dev servers that the owner opens on the Mac, and their ports in the sandbox.

@@ -120,6 +120,9 @@ secrets:
 - One GitLab host per sandbox. A second entry of the kit for a second host drops the first.
 - No HTTPS git: clone, fetch and push go over SSH only. The text of a merge request, an issue or a comment is untrusted
   input.
+- Every process in the VM holds the full scope of the token on the host, with no `glab` needed: the narrow token (scope
+  `api`, role Developer) is the lock, the deny list is the second. The kit's limits: the deny list does not cover
+  GraphQL; `glab` commands for CI variables, schedules and cluster agents do not work; commits are unsigned; arm64 only.
 - The token: a project or group access token with the scope `api` only, the role Developer, the shortest expiry that
   the owner can live with. Fallback: a personal access token with the scope `api` only (it has the power of the whole
   account on the host). The owner stores it in the secret store; the `secrets` command reads it.

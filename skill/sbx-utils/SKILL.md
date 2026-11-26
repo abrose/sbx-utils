@@ -28,7 +28,7 @@ sandbox. It holds no project facts: they stay in the project folder.
 
 **What you run yourself:** read-only checks (`command -v`, `type -a sbx`, `sbx-instance list|which|check`,
 `sbx-instance run <instance> -- settings ls`, `sbx version`, `sbx ls`, `sbx template ls`, `sbx-task ls`,
-`sbx policy log`, `sbx-broker log`, `launchctl list`, `ls` of the state folder, `sbx-report-check`, `yq`, the git
+`sbx policy log`, `sbx-broker log`, `sbx-agent status`, `launchctl list`, `ls` of the state folder, `sbx-report-check`, `yq`, the git
 reads `git rev-parse`, `git config --get`, `git remote -v` and `git for-each-ref`, and the version commands of
 [the report template](templates/report.md)), file edits of project files, and `sbx-broker init <ns>`. No git command
 that reads the work tree of a shared-mode repo (`git status`, `git diff`): a `core.fsmonitor` that the VM wrote there

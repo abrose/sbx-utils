@@ -244,6 +244,8 @@ the running sandboxes of the instance).
 |---|---|---|
 | `the sbx instance <instance> does not forward an SSH agent, and <project> needs one` | The instance has no `ssh.agentForwardingEnabled true` | `sbx-agent install`, then the `sbx settings set` commands it prints, in a folder of this instance, and one `sbx daemon restart` |
 | `the SSH agent for sbx is not running (<socket>)` | The launchd job is not loaded, or the instance points at a socket that no agent answers on (an old scratch agent) | `sbx-agent install`; `sbx-agent status` names a mismatch of the socket and prints the settings command |
+| `the sbx instance <instance> has no ssh.agentSocketPath set` | The setting is empty | `sbx-agent install`, then the `sbx settings set` commands it prints |
+| `the sbx instance <instance> forwards <path>, not the socket of sbx-agent (<socket>)` | A warning: the instance forwards another agent, and the VM can sign with every key in it | The owner runs `sbx settings set ssh.agentSocketPath <socket>` in a folder of this instance, then one `sbx daemon restart` |
 | `the SSH agent for sbx holds no key` | The agent runs and is empty: a new login, a reboot, or the 8 hour lifetime of the key ended | `sbx-agent load <key file>` (later `sbx-agent load`) |
 | `the SSH agent for sbx holds <n> keys, and the VM can sign with each` | A warning: someone added a key by hand | `sbx-agent load` leaves exactly one key |
 | `no binding authorizes <service>` at the create | The project file lacks the `bindings` entry for the service of the kit (default `gitlab`), or the owner did not approve it. The first create asks for the approval | Add the `bindings` and `secrets` lines ([kits](kits.md), "sbx-kit-gitlab"). The create runs in the owner's terminal, without `--yes` |
