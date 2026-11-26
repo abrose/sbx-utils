@@ -577,6 +577,37 @@ test_scan_tracked_gitleaksignore_naming_untracked_file_refused() {
   case $err in *github-pat*) fail "the refusal prints the rest of the line: $err" ;; esac
 }
 
+test_scan_gitleaksignore_with_uncommitted_change_refused() {
+  one_repo
+  tracked_ignore "$repo/conf.txt:github-pat:1"
+  printf '%s\n' "$repo/conf.txt:github-pat:2" >>"$repo/.gitleaksignore"
+  refused "has a .gitleaksignore" repo_scan "$repo"
+}
+
+test_scan_gitleaksignore_entry_for_changed_file_refused() {
+  local err
+  one_repo
+  tracked_ignore "$repo/conf.txt:github-pat:1" "$repo/main.txt:github-pat:1"
+  printf 'changed\n' >>"$repo/main.txt"
+  err=$(repo_scan "$repo" 2>&1) && fail "an entry for a file with an uncommitted change passes"
+  assert_has "$err" ".gitleaksignore line 2 names main.txt"
+  case $err in *"line 1 "*) fail "the entry of the unchanged file is refused: $err" ;; esac
+}
+
+test_scan_gitleaksignore_odd_forms_refused() {
+  local err
+  one_repo
+  tracked_ignore "$repo/conf.txt:github-pat:1" "$repo\\conf.txt:github-pat:1" "$repo/sub/../conf.txt:github-pat:1" \
+    "$repo/conf.txt:github-pat:1 " " $repo/conf.txt:github-pat:1" "$repo//conf.txt:github-pat:1" \
+    "./conf.txt:github-pat:1" "$repo/./conf.txt:github-pat:1" "$repo/conf.txt:github-pat:1"$'\x01'
+  err=$(repo_scan "$repo" 2>&1) && fail "an odd entry passes"
+  for n in 2 3 4 5 6 7 8 9; do
+    assert_has "$err" ".gitleaksignore line $n is not a plain entry"
+  done
+  # hub_list shows 10 lines at most, and line 1 is a plain entry.
+  case $err in *"line 1 "*) fail "the plain entry is refused: $err" ;; esac
+}
+
 test_scan_tracked_gitleaksignore_link_refused() {
   one_repo
   printf 'x\n' >"$tmp/elsewhere"

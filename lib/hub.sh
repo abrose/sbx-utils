@@ -464,35 +464,41 @@ repo_committed() {
 
 # repo_ignore_check <repo>: gitleaks dir reads a .gitleaksignore at the top of the scanned folder (only there), whatever
 # the ignore path is (probe on gitleaks 8.30.1). An entry hides a finding when it is <scanned path>/<file>:<rule>:<line>
-# (a relative path does not match in a dir scan). So a .gitleaksignore that is not a tracked plain file is refused, and
-# a tracked one is refused when an entry names a file that git does not track (a commit before the path is read too).
-# Entries with other paths, for files of the history, hide nothing here. It prints the line number and the path only.
+# (a relative path does not match in a dir scan). So a .gitleaksignore that is not a plain file committed as it is
+# (repo_committed) is refused, and a committed one is refused when an entry names a file that is not committed (a commit
+# before the path is read too) or has an odd form. Entries with other paths, for files of the history, hide nothing
+# here. It prints the line number and the path only.
 repo_ignore_check() {
   local repo=$1 f=$1/.gitleaksignore line n=0 head cand rel bad=""
   [ -e "$f" ] || [ -L "$f" ] || return 0
-  if [ -L "$f" ] || ! repo_git "$repo" ls-files --error-unmatch -- .gitleaksignore >/dev/null 2>&1; then
-    echo "the repo $repo has a .gitleaksignore that is a link or that git does not track, and it hides findings of the" \
-      "secret scan; remove it, or commit it as a plain file" >&2
+  if [ -L "$f" ] || ! repo_committed "$repo" .gitleaksignore; then
+    echo "the repo $repo has a .gitleaksignore that is a link, that git does not track or that has a change not" \
+      "committed, and it hides findings of the secret scan; remove it, or commit it as a plain file" >&2
     return 1
   fi
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
-    line=${line%$'\r'}
-    line=${line#"${line%%[![:space:]]*}"}
-    line=${line%"${line##*[![:space:]]}"}
-    [ -n "$line" ] && [[ $line != '#'* ]] && [[ $line =~ ^(.*):[^:]*:[^:]*$ ]] || continue
+    # A blank line and a comment are skipped as they are. Any other line must be a plain entry: gitleaks trims and
+    # normalizes entries in ways this check does not copy, so a line with a space or control character at its edge, a
+    # control character, a backslash, or a path with //, /./, /../ or a leading ./ is refused (fail closed).
+    [[ $line =~ ^[[:space:]]*$ ]] || [[ $line == '#'* ]] && continue
+    if [[ $line =~ ^[[:space:]]|[[:space:]]$|[[:cntrl:]]|\\ ]] || [[ $line =~ ^\./|//|/\./|/\.\./|/\.\.?: ]]; then
+      bad+="  .gitleaksignore line $n is not a plain entry"$'\n'
+      continue
+    fi
+    [[ $line =~ ^(.*):[^:]*:[^:]*$ ]] || continue
     head=${BASH_REMATCH[1]}
     cand=$head
     [[ ! $head =~ ^[0-9A-Fa-f]{7,64}:(.*)$ ]] || cand+=$'\n'${BASH_REMATCH[1]}
     while IFS= read -r head; do
       [[ $head == "$repo"/* ]] || continue
       rel=${head#"$repo"/}
-      repo_git "$repo" ls-files --error-unmatch -- "$rel" >/dev/null 2>&1 || bad+="  .gitleaksignore line $n names $rel"$'\n'
+      repo_committed "$repo" "$rel" || bad+="  .gitleaksignore line $n names $rel"$'\n'
     done <<<"$cand"
   done <"$f"
   [ -z "$bad" ] || {
-    echo "the .gitleaksignore of the repo $repo names files that git does not track, and it would hide their secrets" \
-      "from the scan; remove those entries:" >&2
+    echo "the .gitleaksignore of the repo $repo has entries that the check cannot trust (a file that git does not track" \
+      "or that has a change not committed, or an odd form), and they could hide secrets from the scan; remove them:" >&2
     hub_list "${bad%$'\n'}"
     return 1
   }
