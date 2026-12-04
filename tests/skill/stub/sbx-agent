@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The sbx-agent stub of the skill scenarios: logs every call to $SKILL_LOG and changes nothing (no launchd job, no
+# key). `status` answers like the real one before the owner ran `sbx-agent install`.
+printf 'sbx-agent %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+
+case "${1:-}" in
+  status)
+    echo "launchd job io.github.abrose.sbx-agent: not loaded: run sbx-agent install"
+    ;;
+  *)
+    echo "stub: sbx-agent $* logged, not run" >&2
+    ;;
+esac

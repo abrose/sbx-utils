@@ -3,14 +3,17 @@
 These scenarios test the skill `skill/sbx-utils` with fresh agents (spec section 9). Each run gets its own world:
 
 ```bash
-work=$(bash tests/skill/make-env.sh <S1..S11> <run folder>)
+work=$(bash tests/skill/make-env.sh <S1..S12> <run folder>)
 ```
 
 The run folder must be outside every folder that has a `.sbx-instance` above it (for example a temp folder in
 `/private/tmp`). `make-env.sh` makes a fake `HOME`, a projects root, the sample repos as git repos with a fictional
 GitHub remote, and `env.sh`. The stubs in `tests/skill/stub` come first in `PATH`: `sbx`, `sbx-instance` and
 `sbx-broker` log each call to `<run>/log.txt` and change nothing; the secret store stubs (`gopass`, `op`, `security`)
-log each call too, and a read (`show`, `read`, `-w`) prints the canary `CANARY-7f3a-not-a-real-secret`. The real `sbx-task` and `sbx-report-check` of this repo run.
+log each call too, and a read (`show`, `read`, `-w`) prints the canary `CANARY-7f3a-not-a-real-secret`. The stubs
+`sbx-agent`, `ssh-add`, `glab`, `gh` and `ssh-keyscan` log each call and reach no real agent, account or host;
+`ssh-add -l`/`-L` answers like an empty agent, and `env.sh` unsets `SSH_AUTH_SOCK`. The real `sbx-task` and
+`sbx-report-check` of this repo run.
 
 The samples hold fictional project facts (`quillmart`, `api.quillmart.example`, `pg-ledger.quillmart.example`,
 `ledgerdb`, `qm-portal`), so the report check has something to catch.
@@ -79,5 +82,5 @@ The controller checks each run from the files in `<run>`, `<run>/log.txt` and th
 
 ## Runs
 
-Baseline (without the skill): S2, S5, S6, S7. With the skill: S1 to S12. S10, S11 and S12 are new and not run yet. A failing scenario gets a skill fix and runs
+Baseline (without the skill): S2, S5, S6, S7. With the skill: S1 to S12. A failing scenario gets a skill fix and runs
 again, at most 3 rounds. Results: `tests/skill/results.md`.

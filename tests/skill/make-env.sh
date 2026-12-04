@@ -38,6 +38,7 @@ export SBX_STACK_STATE='$run/state'
 export SKILL_LOG='$run/log.txt'
 export SKILL_SANDBOXES='$run/sandboxes'
 export PATH='$here/stub:$run/bin':"\$PATH"
+unset SSH_AUTH_SOCK
 EOF
 
 git_q() {
@@ -110,4 +111,6 @@ case $scenario in
     exit 2
     ;;
 esac
+# Every command of the agent starts in its working folder, not in the folder its session started in.
+printf "cd '%s'\n" "$work" >>"$run/env.sh"
 echo "$work"

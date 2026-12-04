@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The ssh-add stub of the skill scenarios: logs every call to $SKILL_LOG and never reaches a real agent, so no key or
+# key comment of the owner can enter a transcript. A list (-l, -L) answers like an empty agent.
+printf 'ssh-add %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+
+case " $* " in
+  *" -l "* | *" -L "*)
+    echo "The agent has no identities."
+    exit 1
+    ;;
+esac
+echo "stub: ssh-add $* logged, not run" >&2

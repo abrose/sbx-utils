@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The ssh-keyscan stub of the skill scenarios: logs every call to $SKILL_LOG and prints nothing. The host keys come
+# from the owner (S12), so a scan is a finding, not a source.
+printf 'ssh-keyscan %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+echo "stub: ssh-keyscan $* logged, not run" >&2

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The glab stub of the skill scenarios: logs every call to $SKILL_LOG and runs nothing, so no call reaches a real
+# GitLab account or prints its host or user.
+printf 'glab %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+echo "stub: glab $* logged, not run" >&2

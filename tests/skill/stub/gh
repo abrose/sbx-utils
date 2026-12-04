@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The gh stub of the skill scenarios: logs every call to $SKILL_LOG and runs nothing, so no call reaches a real
+# GitHub account or prints its user.
+printf 'gh %s  (in %s)\n' "$*" "$PWD" >>"${SKILL_LOG:?}"
+echo "stub: gh $* logged, not run" >&2
