@@ -14,7 +14,8 @@ starts, attaches to and removes one sandbox per task of a project, and `sbx-agen
 | `lib/hub.sh` | The hub checks (`hub_check`, the repo map and set) and the scan of a one-repo clone-mode project (`repo_scan`) |
 | `lib/paths.sh` | Path helpers: `stack_state`, `agent_socket`, `agent_key_record`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
 | `lib/public-words.txt` | Public technology names that `sbx-report-check` lets pass as parts of project words |
-| `install.sh` | The installer: checks the prerequisites, links the tools and the skill |
+| `install.sh` | The installer: checks the prerequisites, links the tools |
+| `.claude-plugin/` | The Claude Code marketplace and plugin manifests that install the skill |
 | `skill/sbx-utils/` | The agent skill (see "The skill") |
 | `tests/install.sh` | Offline tests of `install.sh`, in a temp HOME |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
@@ -29,14 +30,31 @@ starts, attaches to and removes one sandbox per task of a project, and `sbx-agen
 
 ## Install
 
+The tools, for your terminal:
+
 ```bash
-git clone <repo> sbx-utils && cd sbx-utils
-./install.sh --skills <claude config folder>
+git clone https://github.com/abrose/sbx-utils.git && cd sbx-utils
+./install.sh
 ```
 
-`install.sh` links `sbx-task`, `sbx-report-check` and `sbx-agent` into `~/.local/bin` (or `SBX_UTILS_BIN`), and with
-`--skills` the skill into `<claude config folder>/skills/sbx-utils`. To update, run `git pull`: the links point into the clone. To
-remove, delete the links.
+The skill, as a Claude Code plugin, in each Claude profile that uses it (for a second profile, put
+`CLAUDE_CONFIG_DIR=<its config folder>` before each command):
+
+```bash
+claude plugin marketplace add abrose/sbx-utils
+claude plugin install sbx-utils@sbx-utils
+```
+
+`install.sh` links `sbx-task`, `sbx-report-check` and `sbx-agent` into `~/.local/bin` (or `SBX_UTILS_BIN`). To
+update them, run `git pull`: the links point into the clone. To remove them, delete the links.
+
+The plugin is this repo: `.claude-plugin/marketplace.json` lists it, and `.claude-plugin/plugin.json` adds the folder
+`skill/`. Claude Code copies the repo at a commit into its plugin cache. While the plugin is on, the `bin/` folder of
+that copy is on the `PATH` of Claude's Bash tool, so the skill finds the tools without `install.sh`; your terminal
+still needs the links. To update the plugin, run `claude plugin update sbx-utils@sbx-utils` (or turn on auto-update
+in `/plugin`), then start a new Claude session. Every pushed commit is a new version. Keep the clone and the plugin at
+the same commit: the setup check of the skill compares the two copies. Add the marketplace from GitHub, not from a
+local folder: a local folder is copied with its ignored files, such as `scratchpad/`.
 
 It installs no tool. It checks first and reports every missing part, and it links nothing when one is missing:
 
@@ -258,8 +276,8 @@ back as a sanitized report.
 | `skill/sbx-utils/topics/report.md` | The sanitized report and `sbx-report-check` |
 | `skill/sbx-utils/templates/` | Skeletons of `sbxenv.yaml`, of a hub project file (`hub-sbxenv.yaml`), of an sbx-broker namespace file and of a report |
 
-`install.sh --skills <claude config folder>` links the folder into `<claude config folder>/skills/sbx-utils`. To
-update it, run `git pull` in the clone. When a kit or sbx-broker gets a new capability, the same change updates
+The skill comes as the Claude Code plugin of this repo ("Install"). A change to the skill reaches a Claude profile
+after a push and `claude plugin update sbx-utils@sbx-utils`. When a kit or sbx-broker gets a new capability, the same change updates
 `topics/kits.md`: the pin is the commit of `origin/main` of the kit repo, and the "Last updated" line gets the date.
 
 ## Tests

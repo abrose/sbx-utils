@@ -1,0 +1,7 @@
+{
+  "name": "sbx-utils",
+  "description": "The sbx-utils skill: put a project on Docker Sandboxes (sbx) with sbx-stack, run parallel tasks, debug sbx problems.",
+  "repository": "https://github.com/abrose/sbx-utils",
+  "license": "MIT",
+  "skills": ["./skill/"]
+}

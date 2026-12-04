@@ -1,27 +1,16 @@
 #!/usr/bin/env bash
-# Checks the prerequisites, then links sbx-task, sbx-report-check and sbx-agent into a folder of PATH and, with
-# --skills, the skill into a Claude config folder. The folder is ~/.local/bin, or SBX_UTILS_BIN. It installs no tool.
-# To remove sbx-utils, delete the links.
+# Checks the prerequisites, then links sbx-task, sbx-report-check and sbx-agent into a folder of PATH. The folder is
+# ~/.local/bin, or SBX_UTILS_BIN. It installs no tool. To remove sbx-utils, delete the links. The skill comes as a
+# Claude Code plugin from this repo (.claude-plugin), not from this script.
 set -euo pipefail
 
-usage="usage: install.sh [--skills <claude config folder>]"
-skills=
-while [ $# -gt 0 ]; do
-  case $1 in
-    --skills)
-      [ $# -ge 2 ] || {
-        echo "$usage" >&2
-        exit 2
-      }
-      skills=$2
-      shift 2
-      ;;
-    *)
-      echo "$usage" >&2
-      exit 2
-      ;;
-  esac
-done
+plugin_lines="  claude plugin marketplace add abrose/sbx-utils
+  claude plugin install sbx-utils@sbx-utils"
+[ $# -eq 0 ] || {
+  printf 'usage: install.sh\nThe skill is a Claude Code plugin now. Install it in each Claude profile with:\n%s\n' \
+    "$plugin_lines" >&2
+  exit 2
+}
 
 root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bin=${SBX_UTILS_BIN:-$HOME/.local/bin}
@@ -72,9 +61,6 @@ fi
 # Pairs of link and target. A link of this install is replaced; anything else is refused.
 links=("$bin/sbx-task" "$root/bin/sbx-task" "$bin/sbx-report-check" "$root/bin/sbx-report-check"
   "$bin/sbx-agent" "$root/bin/sbx-agent")
-if [ -n "$skills" ]; then
-  links+=("$skills/skills/sbx-utils" "$root/skill/sbx-utils")
-fi
 
 i=0
 while [ "$i" -lt "${#links[@]}" ]; do
@@ -109,4 +95,4 @@ while [ "$i" -lt "${#links[@]}" ]; do
 done
 
 echo "The links are in $bin."
-[ -z "$skills" ] || echo "The skill is linked in $skills/skills."
+printf 'The skill is a Claude Code plugin. Install it in each Claude profile with:\n%s\n' "$plugin_lines"

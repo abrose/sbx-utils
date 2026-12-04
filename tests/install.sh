@@ -101,10 +101,19 @@ test_foreign_file_kept() {
   [ ! -e "$SBX_UTILS_BIN/sbx-report-check" ] || fail "a link was created"
 }
 
-test_skills_link() {
+test_skills_option_gone() {
   run_install --skills "$HOME/.claude-x"
+  assert_eq 2 "$rc"
+  assert_err_has "usage:"
+  assert_err_has "claude plugin install sbx-utils@sbx-utils"
+  [ ! -e "$HOME/.claude-x" ] || fail "the skills folder was created"
+}
+
+test_plugin_hint() {
+  run_install
   assert_eq 0 "$rc"
-  assert_eq "$root/skill/sbx-utils" "$(readlink "$HOME/.claude-x/skills/sbx-utils")"
+  grep -qF "claude plugin marketplace add abrose/sbx-utils" "$tmp/out" || fail "stdout lacks the marketplace line"
+  grep -qF "claude plugin install sbx-utils@sbx-utils" "$tmp/out" || fail "stdout lacks the install line"
 }
 
 test_stale_link_replaced() {
@@ -130,17 +139,7 @@ test_relative_wrapper_link() {
   assert_eq 0 "$rc"
 }
 
-test_skills_folder_created() {
-  mkdir -p "$HOME/.claude-x"
-  run_install --skills "$HOME/.claude-x"
-  assert_eq 0 "$rc"
-  assert_eq "$root/skill/sbx-utils" "$(readlink "$HOME/.claude-x/skills/sbx-utils")"
-}
-
 test_usage() {
-  run_install --skills
-  assert_eq 2 "$rc"
-  assert_err_has "usage:"
   run_install --bogus
   assert_eq 2 "$rc"
   assert_err_has "usage:"

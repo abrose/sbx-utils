@@ -1,0 +1,11 @@
+{
+  "name": "sbx-utils",
+  "owner": { "name": "abrose" },
+  "plugins": [
+    {
+      "name": "sbx-utils",
+      "source": "./",
+      "description": "The sbx-utils skill: put a project on Docker Sandboxes (sbx) with sbx-stack, run parallel tasks, debug sbx problems."
+    }
+  ]
+}
