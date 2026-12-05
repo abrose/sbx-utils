@@ -294,6 +294,11 @@ prints a line of the report.
   folders below it counts too, as `sbx-task rm` finds them: the repos of a shared-mode folder, also when that folder
   lies inside another work tree, and the repos inside a workspace repo. A workspace folder that does not exist adds
   only its own name.
+- A container of `sbx-project init` (a project folder named `sbx` next to an `sbx-hub` folder) adds more strong words:
+  the container folder name, the name of each link in the projects root that leads to its `sbx` folder, and each repo
+  below `<container>/repos/`, read like a workspace repo. The layout names `sbx`, `sbx-hub` and `repos` are the same
+  in every container, so they are no project words there. The project folder can be given as `<container>/sbx` or as
+  its link in the projects root.
 - Weak words come from the project folder: all files at its top level (`sbxenv.yaml`, `.sbx-instance` with the
   instance name, notes) and below `setup/`, but not the reports (`report-*.md`); the task and branch names of the
   project's task records in `$SBX_STACK_STATE/tasks/`; the namespace files; the folders between a shared-mode

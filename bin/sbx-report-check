@@ -178,6 +178,22 @@ add_tasks() {
   done
 }
 
+# add_container <container>: the words of a container of sbx-project init, whose sbx folder is the project folder: the
+# container name, the name of each link in the projects root that leads to that sbx folder (a project name, also added
+# to the names of the task records), and the repos below <container>/repos. The workspace is the hub, so without this
+# the repo names and their remotes would count only as words of the map, not as strong words.
+add_container() {
+  local l
+  add_strong "${1##*/}"
+  for l in "$(projects_root)"/*; do
+    [ -L "$l" ] || continue
+    [ "$(cd -P "$l" 2>/dev/null && pwd -P)" = "$1/sbx" ] || continue
+    add_strong "${l##*/}"
+    names+=("${l##*/}")
+  done
+  add_workspace "$1/repos"
+}
+
 [ "$#" -eq 2 ] || die "usage: sbx-report-check <report> <project folder>"
 report=$1
 project=$2
@@ -197,7 +213,16 @@ trap 'rm -rf "$work"' EXIT
 add_strong "${dir##*/}"
 project=${project%/}
 add_strong "${project##*/}"
-add_tasks "${dir##*/}" "${project##*/}"
+names=("${dir##*/}" "${project##*/}")
+# A project folder named sbx next to an sbx-hub folder is the sbx folder of a container (sbx-project init). Its layout
+# names (sbx, sbx-hub, repos) are the same in every container and name no project, so they are dropped from the
+# project words below; the container name and the repos below it are project words.
+: >"$work/layout.s"
+if [ "${dir##*/}" = sbx ] && [ -d "${dir%/*}/sbx-hub" ]; then
+  printf '%s\n' repos sbx sbx-hub >"$work/layout.s"
+  add_container "${dir%/*}"
+fi
+add_tasks "${names[@]}"
 add_weak_file "$file"
 # The files of the project folder at the top level (also .sbx-instance with the instance name, and notes) and below
 # setup/, without the reports, are weak words. A link to a file is read like the file; a link that leads to no file
@@ -236,9 +261,9 @@ fi
 { git -C "$root" ls-files -z -- skill examples README.md 2>/dev/null | (cd "$root" && xargs -0 cat) | tokens; } \
   >>"$work/generic" || true
 
-sort -u "$work/strong" >"$work/strong.s"
-sort -u "$work/weak" >"$work/weak.s"
-sort -u "$work/sparts" >"$work/sparts.s"
+sort -u "$work/strong" | comm -23 - "$work/layout.s" >"$work/strong.s"
+sort -u "$work/weak" | comm -23 - "$work/layout.s" >"$work/weak.s"
+sort -u "$work/sparts" | comm -23 - "$work/layout.s" >"$work/sparts.s"
 # Public technology names (lib/public-words.txt) are generic for weak words, and a strong PART that names one is no
 # project fact. A whole strong word on the list stays strong.
 grep -v '^#' "$root/lib/public-words.txt" | tr '[:upper:]' '[:lower:]' | awk 'NF' | sort -u >"$work/public.s" || true

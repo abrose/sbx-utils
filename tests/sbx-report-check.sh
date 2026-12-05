@@ -25,7 +25,7 @@ setup() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   export HOME=$tmp/home
-  unset SBX_STACK_STATE SBX_BROKER_CONFIG_DIR
+  unset SBX_STACK_STATE SBX_BROKER_CONFIG_DIR SBX_PROJECTS
   mkdir -p "$HOME/.config/sbx-broker/namespaces" "$tmp/work/acme-shop" "$tmp/work/acme-repo"
   cat >"$tmp/work/acme-shop/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
@@ -740,6 +740,88 @@ test_generic_words_from_tracked_files_only() {
   # the tracked skill files still make the kit name of the project file generic
   run_check 'The sbx-kit-claude agent fails.'
   assert_eq 0 "$rc"
+}
+
+# make_container: the layout of sbx-project init: <container>/sbx (the project folder, linked in the projects root as
+# crm-proj), <container>/sbx-hub (the workspace) and <container>/repos/billing-api (a Mac clone with a remote).
+make_container() {
+  c=$tmp/clients/acme-crm
+  mkdir -p "$c/sbx" "$c/repos/billing-api" "$HOME/.sbx-projects"
+  git init -q "$c/sbx-hub"
+  git -C "$c/repos/billing-api" init -q
+  git -C "$c/repos/billing-api" remote add origin git@git.acme-corp.example:team-y/billing-api.git
+  printf 'schemaVersion: "1"\nworkspace:\n  path: %s\n  clone: true\n' "$c/sbx-hub" >"$c/sbx/sbxenv.yaml"
+  ln -s "$c/sbx" "$HOME/.sbx-projects/crm-proj"
+}
+
+# run_check_at <project folder> <report text>: run_check with another project folder.
+run_check_at() {
+  printf '%s\n' "$2" >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$1" 2>"$tmp/err") || rc=$?
+}
+
+test_container_layout_names_pass() {
+  make_container
+  run_check_at "$c/sbx" 'Run sbx-task new. The sbx folder, sbx-hub and repos are fine.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+  run_check_at "$HOME/.sbx-projects/crm-proj" 'Run sbx-task new. The sbx folder, sbx-hub and repos are fine.'
+  assert_eq 0 "$rc"
+  assert_eq "" "$out"
+}
+
+test_container_name_flagged() {
+  make_container
+  run_check_at "$c/sbx" 'The acme-crm build fails.'
+  assert_eq 1 "$rc"
+  assert_eq acme-crm "$out"
+}
+
+test_container_repo_name_flagged() {
+  make_container
+  run_check_at "$c/sbx" 'The billing-api tests fail.'
+  assert_eq 1 "$rc"
+  assert_eq billing-api "$out"
+}
+
+test_container_repo_remote_flagged() {
+  make_container
+  run_check_at "$c/sbx" 'The group team-y is private.'
+  assert_eq 1 "$rc"
+  assert_eq team-y "$out"
+}
+
+test_container_link_name_flagged_from_physical_path() {
+  make_container
+  run_check_at "$c/sbx" 'The crm-proj task fails.'
+  assert_eq 1 "$rc"
+  assert_eq crm-proj "$out"
+}
+
+test_container_link_name_flagged_from_link() {
+  make_container
+  run_check_at "$HOME/.sbx-projects/crm-proj" 'The crm-proj task fails.'
+  assert_eq 1 "$rc"
+  assert_eq crm-proj "$out"
+}
+
+test_container_task_names_flagged_from_physical_path() {
+  make_container
+  mkdir -p "$HOME/.local/state/sbx-stack/tasks"
+  printf 'PROJECT=crm-proj\nBRANCH=zorbquux-fix\n' >"$HOME/.local/state/sbx-stack/tasks/zorbquux.env"
+  run_check_at "$c/sbx" 'The zorbquux-fix branch fails.'
+  assert_eq 1 "$rc"
+  assert_eq zorbquux-fix "$out"
+}
+
+test_sbx_folder_without_hub_is_no_container() {
+  make_container
+  rm -rf "$c/sbx-hub"
+  printf 'schemaVersion: "1"\n' >"$c/sbx/sbxenv.yaml"
+  run_check_at "$c/sbx" 'Run sbx-task new.'
+  assert_eq 1 "$rc"
+  assert_eq sbx "$out"
 }
 
 out_file=$(mktemp)
