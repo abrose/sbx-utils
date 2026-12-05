@@ -1,4 +1,5 @@
-# The project file of a hub project <project>: <projects root>/<project>/sbxenv.yaml. Start a task with:
+# The project file of a hub project <project>: <projects root>/<project>/sbxenv.yaml (a container project:
+# <container>/sbx/sbxenv.yaml, the same file through the link). Start a task with:
 #   sbx-task new [--repos <repo>,<repo>] [--base <ref>] <project> <task> [branch]
 # The workspace is the hub, a git repo of its own on the Mac; the VM clones each repo of the task from its origin
 # into it (kit sbx-kit-repos). The skill fills each <placeholder>. Never a secret value in this file.
@@ -22,8 +23,10 @@ kits:
   - source: git+https://github.com/abrose/sbx-kit-github.git#ref=<sha>   # the pin of topics/kits.md
     args: {owner: <GitHub owner>}
   # The skill adds one entry per layer, pinned, from topics/kits.md.
-# The workspace is the hub: a plain path outside the project folder, clone mode. sbx-task refuses the hub while it holds
-# an untracked or ignored file, a stash, a submodule, a .gitleaksignore or a secret (topics/debug.md, check 8).
+# The workspace is the hub: a plain path outside the project folder, clone mode. A container made by sbx-project init:
+# the absolute physical path of <container>/sbx-hub (pwd -P), never ../sbx-hub (sbx may resolve .. against the link
+# <projects root>/<project>). sbx-task refuses the hub while it holds an untracked or ignored file, a stash, a
+# submodule, a .gitleaksignore or a secret (topics/debug.md, check 8).
 # A setup/<repo>.sh of the hub adds each path it creates to the clone's exclude file, else sbx-task rm reports
 # "<repo>: dirty tree": printf '/%s\n' <path> >>"$SBX_REPO_DIR/.git/info/exclude"
 workspace:

@@ -7,8 +7,8 @@ nothing and change no setting.
 
 | You run | It passes when | Gap: the owner runs |
 |---|---|---|
-| `command -v yq jq git gitleaks shellcheck sbx-instance sbx-broker sbx-task sbx-agent sbx-report-check` | each prints a path | The missing tool: `brew install <tool>` for `yq`, `jq`, `gitleaks`, `shellcheck`; `./install.sh` in the clone of [sbx-instances](https://github.com/abrose/sbx-instances); `go install ./cmd/sbx-broker` in the clone of [sbx-broker](https://github.com/abrose/sbx-broker); `./install.sh` in the clone of [sbx-utils](https://github.com/abrose/sbx-utils) |
-| `type -ap sbx-task sbx-agent sbx-report-check` | each tool has a path outside `/plugins/cache/` (the copy that the owner's terminal runs); when a tool has two paths, `diff -rq` of the `bin` and the `lib` folders of the two copies prints nothing (a copy's folder: `realpath <path>`, then two folders up) | No path outside the cache: `./install.sh` in the clone of sbx-utils. Copies that differ: `git pull` in the clone and `claude plugin update sbx-utils@sbx-utils`, then a new Claude session. The skill and your Bash tool use the plugin copy; the owner's terminal uses the clone |
+| `command -v yq jq git gitleaks shellcheck sbx-instance sbx-broker sbx-task sbx-agent sbx-report-check sbx-project` | each prints a path | The missing tool: `brew install <tool>` for `yq`, `jq`, `gitleaks`, `shellcheck`; `./install.sh` in the clone of [sbx-instances](https://github.com/abrose/sbx-instances); `go install ./cmd/sbx-broker` in the clone of [sbx-broker](https://github.com/abrose/sbx-broker); `./install.sh` in the clone of [sbx-utils](https://github.com/abrose/sbx-utils) |
+| `type -ap sbx-task sbx-agent sbx-report-check sbx-project` | each tool has a path outside `/plugins/cache/` (the copy that the owner's terminal runs); when a tool has two paths, `diff -rq` of the `bin` and the `lib` folders of the two copies prints nothing (a copy's folder: `realpath <path>`, then two folders up) | No path outside the cache: `./install.sh` in the clone of sbx-utils. Copies that differ: `git pull` in the clone and `claude plugin update sbx-utils@sbx-utils`, then a new Claude session. The skill and your Bash tool use the plugin copy; the owner's terminal uses the clone |
 | `readlink "$(command -v sbx)"` | it prints a path that ends in `/sbx-instances/bin/sbx`; no output (the first `sbx` is no link) or any other path fails | `./install.sh` of sbx-instances, then `rehash` (zsh) or `hash -r` (bash) in each open shell |
 | `sbx-instance list` | it lists the instance that the project uses | `sbx-instance add <instance>`: the wizard signs the instance in to Docker and sets its network policy |
 | `sbx-instance check` | only `PASS` lines | the repair that the `FAIL` line names, often `sbx-instance add <instance>` |
@@ -23,7 +23,72 @@ that Claude session once; it holds for every sandbox of the instance.
 
 ## Set up a project
 
+### The container: the default for a new project
+
+A new project gets a container: one folder that holds the project folder, the owner's Mac clones and the hub.
+`sbx-project init` builds it.
+
+```text
+<container>/                     # not a git repo; Claude starts here
+├── .claude/settings.json        # deny rules: no Read of .env*, *.pem, *.key, id_* below repos/
+├── sbx/                         # the project folder: you write .sbx-instance and sbxenv.yaml here
+├── repos/<repo>/                # the owner's Mac clones: you read them, you never write into them or run them
+└── sbx-hub/                     # the hub, with an empty first commit: the workspace of every task
+
+<projects root>/<project> -> <container>/sbx     # a link; sbx-task finds the project by its name
+```
+
+- **Claude runs in a folder with these four entries:** it is a container. Go on with "Read the repos", then step 1.
+- **A new project without a container:** print this for the owner's terminal, with the reason in one line: "Run
+  this in your terminal: `sbx-project init` asks questions and clones with your own git and SSH setup, and `!` in
+  Claude has no terminal."
+
+  ```bash
+  mkdir <container> && cd <container> && sbx-project init
+  ```
+
+  `<container>` is a new folder outside every git repo. The command asks for the project name and the origin URL of
+  each repo; one repo is fine (a hub with one map entry). Then the owner starts Claude in `<container>` and asks for
+  the sbx setup again. Stop here until then.
+- **An existing project** (a project folder in the projects root that is no link), or a project that stays in
+  isolated mode on one Mac repo or in shared mode: steps 1 to 6, without the container parts.
+
+### Read the repos (a container project)
+
+Read the clones in `repos/` before you ask: they answer most questions of step 1. Read them; never write into them
+and never run them.
+
+1. The repos: `ls -A repos/`. Each folder is one repo, and its name is the repo's name in the map.
+2. The file list of each repo, names only:
+   `find repos/<repo> -name .git -prune -o -name node_modules -prune -o -type f -print`.
+3. With the Read tool: the manifests (`package.json`, `pom.xml`, `build.gradle*`, `*.csproj`, `go.mod`,
+   `pyproject.toml`, `Cargo.toml`), the Dockerfiles and compose files, the version files (`.nvmrc`, `.node-version`,
+   `.tool-versions`), the CI files (`.github/workflows/*`, `.gitlab-ci.yml`), the package scripts and the file that a
+   dev script starts. Of a lock file the name is enough (`pnpm-lock.yaml` means pnpm).
+4. From these, take the layers and their kits (step 2), the port of each dev server (a `listen(<port>)`, a `--port`,
+   a compose `ports:` line, an `EXPOSE`) and the setup steps for `setup/<repo>.sh`. Show the owner what you found and
+   ask only what the files leave open.
+5. A `.env*` file (`.env.example` too) or a config with `password:` or `token:`: its key names only, never a value:
+   `grep -o '^[A-Za-z_][A-Za-z0-9_]*=' repos/<repo>/<file> | sort -u` (a YAML config: `yq 'keys'`). When a deny
+   rule of `.claude/settings.json` blocks that line, ask the owner to run the same line with `!` in Claude: its
+   output is key names only. A `*.pem`, `*.key` or `id_*` file: its name is enough. Never open such a file with
+   Read, `cat`, `head`, `sed` or a script.
+6. No recursive search over `repos/` that prints lines: no `grep -r` without `-l`. `grep -rl <word> repos/` prints
+   file names only.
+7. Write nothing into `repos/` and run nothing from it: no file, no `npm install`, no package script, no
+   `git fetch`, `pull` or `checkout`. The owner keeps the clones up to date.
+8. **The repo map:** the origin URL of each repo as the repo has it:
+   `git -C repos/<repo> config --get remote.origin.url`. Not `git remote get-url` or `git remote -v`: they apply the
+   owner's `insteadOf` rewrites and print a URL that only the Mac knows. Check each URL with the map rules of
+   [kits](kits.md) (`https://<host>/<path>`, `ssh://<host>/<path>` or `git@<host>:<path>`, no user or password). The
+   map entry is `<repo>=<URL>`. A URL that fails: name the repo, never the URL, and ask the owner for the origin URL.
+
 ### 1. Ask
+
+In a container project, read the repos first (above). The answers to questions 1, 3 and 5 are there already: the
+project name is the entry of `ls -l <projects root>` that links to `<container>/sbx`, the repos are the folders of
+`repos/` with their origin URLs, and the mode is isolated on the hub `<container>/sbx-hub`. Ask the rest, and only
+what the repos leave open.
 
 Ask the owner, one question at a time:
 
@@ -70,6 +135,8 @@ lines or network rules into the project file or its `setup/` scripts in place of
 <hub>/                          # only a hub project: a git repo of its own, outside the project folder and every repo
 ```
 
+- A container project has the layout of "The container" above: `<container>/sbx` is the project folder,
+  `repos/<repo>` the Mac clones, `sbx-hub/` the hub, and `.sbx-broker` sits in the container root.
 - The projects root and the project folder are not inside a repo, a workspace or the folder of the sbx repo clones.
   Check: `git -C <projects root> rev-parse --show-toplevel` fails.
 - A workspace path is not the project folder, not a folder above it, not a folder below it, and not another project
@@ -121,12 +188,14 @@ refuse with a message; [debug](debug.md), check 8, has each message and its fix.
   commits too). If a secret was ever committed, rotate it and start a fresh hub (`git init`): a rewrite of the
   history leaves the old objects readable.
 
-**What you propose** (the owner makes the hub and its first commit; you write no file into it):
+**What you propose** (the owner makes the hub and its first commit; in a container, `sbx-hub/` has its empty first
+commit already; you write no file into it):
 
 1. `CLAUDE.md`: project context for the agent. Placeholders only.
 2. `files/<repo>/.env`: the key names of the owner's `.env` (read the keys only, never the values: `grep -o
-   '^[A-Za-z_][A-Za-z0-9_]*=' <file> | sort -u`), each with a placeholder as value. Where the key belongs to a service
-   that goes through sbx-broker, the value is its address and placeholder ([broker](broker.md)). Never a real value.
+   '^[A-Za-z_][A-Za-z0-9_]*=' <file> | sort -u`; in a container, as "Read the repos" says), each with a placeholder
+   as value. Where the key belongs to a service that goes through sbx-broker, the value is its address and
+   placeholder ([broker](broker.md)). Never a real value.
 3. `setup/<repo>.sh`: the owner's worktree script ported. The port drops every step that copies a real file.
    The script runs in the VM, as the agent, so it can do no harm to the Mac. A setup step adds each path it creates
    (a link, a generated file) to `"$SBX_REPO_DIR/.git/info/exclude"`, else the clone has an untracked file and
@@ -142,6 +211,11 @@ refuse with a message; [debug](debug.md), check 8, has each message and its fix.
 Tell the owner: the task works on its own clones in the VM. The agent's commits come back to the Mac only through
 `sbx-task rm` (it fetches the hub's branches into `refs/sandboxes/<task>/`), and the agent pushes the repos from the
 VM. The files of the tasks are not on the Mac (topic [pushback](pushback.md)).
+
+In a container project, tell the owner too: after the agent pushed, its work reaches the Mac clones in `repos/`
+only through `git fetch` from origin, as git objects and refs, never a `.git` config, a hook or a work tree that the
+sandbox wrote. Read and diff that work freely; run it (a package script, `npm install`, a `.envrc`, an IDE task) only
+after a review, as with a colleague's merge request.
 
 ### Isolated mode with one repo: what the VM reads
 
@@ -171,6 +245,13 @@ holds placeholders only, and the real values go through sbx-broker.
    [the hub template](../templates/hub-sbxenv.yaml)), with the kit lines of step 2. The only `secrets`, `bindings`
    and `lifecycle` lines are those of a kit row; a secret command names its program by its absolute path and never
    holds a value.
+
+   A container project: write `sbx/.sbx-instance` and `sbx/sbxenv.yaml` from the hub template, with the map of "Read
+   the repos" and `workspace: { path: <hub>, clone: true }`. `<hub>` is the absolute physical path of `sbx-hub/`
+   (`cd <container>/sbx-hub && pwd -P`), never `../sbx-hub`: sbx-task reads the file through the link
+   `<projects root>/<project>`, and sbx may resolve `..` against the link and clone another folder than sbx-task
+   checked. The hub files stay proposals: the owner commits them into `sbx-hub/`. Then run `sbx-instance which` in
+   `sbx/`.
 2. With sbx-broker: the namespace (topic [broker](broker.md)).
 3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle`, or with
    `sbx-kit-github`, means: every create runs without `--yes`, and sbx asks the owner.
@@ -192,13 +273,16 @@ the lines of layers the project does not have.
    cd <repo> && sbx-broker refresh
    ```
 
+   In a container project, `cd <container>` in place of `cd <repo>`.
 4. A hub project only: the hub and its first commit, in the owner's terminal, before the first task:
 
    ```bash
    git init <hub> && cd <hub> && git add -A && git commit -m "hub: context files"
    ```
 
-   An empty hub works too (`git commit --allow-empty`). Then `git status --porcelain --ignored` prints nothing.
+   An empty hub works too (`git commit --allow-empty`). Then `git status --porcelain --ignored` prints nothing. In a
+   container project, `sbx-hub/` has its first commit already; when the owner added the proposed files:
+   `cd <container>/sbx-hub && git add -A && git commit -m "hub: context files"`.
 5. The first task, which proves the setup, and the project template, in the owner's terminal: "Run this in your
    terminal: sbx asks you to confirm, and `!` in Claude has no terminal." The `sbx secret set` lines only with
    `sbx-kit-github`, each before the create of its sandbox. A hub project may add `--repos <repo>,<repo>` (the set of

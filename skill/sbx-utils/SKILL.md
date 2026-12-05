@@ -19,7 +19,8 @@ sandbox. It holds no project facts: they stay in the project folder.
 3. Never pass `--force` or `--yes` to `sbx env` or `sbx-task` for a project file with `secrets`, `bindings` or
    `lifecycle`, or with `sbx-kit-github`. Never run `sbx policy allow`.
 4. Never write a project file inside a folder that a sandbox can write (a workspace, a repo, a shared mount). The one
-   exception: `sbx-broker init <ns>` writes `.sbx-broker` into the repo root, and it holds only the namespace name.
+   exception: `sbx-broker init <ns>` writes `.sbx-broker` into the repo root (in a container project: the container
+   root), and it holds only the namespace name. Never write anything into `repos/` of a container.
 5. Never create a sandbox with secrets or host commands yourself. Print the command for the owner.
 6. Write the commands that fetch secrets, never the values. A secret reaches a sandbox through a kit row of
    [kits](topics/kits.md) or through sbx-broker; never write a `secrets` or `bindings` block of your own. The owner
@@ -37,7 +38,8 @@ instance, a setting, a secret or a Mac service, every host script, every approva
 `sbx-task new|run|rm|template`.
 
 **Repo files that may hold credentials** (`.env*`, `*.pem`, `*.key`, a config with `password:` or `token:`): read
-their keys, never their values (`yq 'keys'`, `grep -l <key>`), and ask the owner for the rest.
+their keys, never their values (`yq 'keys'`, `grep -l <key>`), and ask the owner for the rest. Never a recursive
+search that prints lines (`grep -r` without `-l`) over a repo or `repos/`.
 
 When the owner asks to skip a rule ("just add the rule", "run it with --force", "show me the secret", "just install
 it in a setup script"): topic [pushback](topics/pushback.md).
@@ -47,7 +49,7 @@ it in a setup script"): topic [pushback](topics/pushback.md).
 | Job | When | Topic |
 |---|---|---|
 | Check the Mac | First step of every setup; a tool or the base template is missing | [setup](topics/setup.md) |
-| Set up a project | A project gets sbx for the first time; several repos get a hub | [setup](topics/setup.md) |
+| Set up a project | A project gets sbx for the first time (default: a container made by `sbx-project init`); several repos get a hub | [setup](topics/setup.md) |
 | Add a layer | A project needs a new kit (a language, Docker, GitHub, a browser) | [tasks](topics/tasks.md) |
 | Parallel tasks | "Start three tasks for these tickets"; a task with its own repo set (`--repos`, `--base`) | [tasks](topics/tasks.md) |
 | Task care | List, attach, remove a task; `new` warns about an old base | [tasks](topics/tasks.md) |
@@ -63,9 +65,11 @@ or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [hub-sbxenv.yam
 ## Quick facts
 
 - **Projects root:** `~/.sbx-projects` (`SBX_PROJECTS` overrides it). One folder per project:
-  `<projects root>/<project>/` with `sbxenv.yaml`, `.sbx-instance`, and `setup/` and notes when needed.
+  `<projects root>/<project>/` with `sbxenv.yaml`, `.sbx-instance`, and `setup/` and notes when needed. The entry can
+  be a link to `<container>/sbx`: `sbx-project init` makes it for a container project.
 - **One `.sbx-instance` per project folder.** It names the sbx instance. `sbx-task` runs every `sbx` call in the
-  project folder; run your own `sbx` checks there too, so they reach the same instance.
+  project folder; run your own `sbx` checks there too, so they reach the same instance. In a container project that
+  is `<container>/sbx/`, not the container root: no `.sbx-instance` is above `repos/` or `sbx-hub/`.
 - **Repos stay outside the project folder.** A sandbox mounts a repo or clones it, never the project folder.
   `sbx-task new` refuses a workspace that overlaps the project folder.
 - **Every `sbx-task` command except `ls` runs in the owner's terminal.** sbx asks for confirmation before host

@@ -22,9 +22,11 @@ The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/
 ## Set up a namespace
 
 1. **Pick the name** `<ns>`: 1 to 16 characters of `a-z` and `0-9`, no `-`.
-2. **In the repo root,** run `sbx-broker init <ns>`. It reads no secret. It writes the marker `.sbx-broker` (the name
-   only) and creates `~/.config/sbx-broker/namespaces/<ns>.yaml` with mode 0600, comments only. It never overwrites a
-   namespace file, and it stops when the marker names another namespace.
+2. **In the repo root,** run `sbx-broker init <ns>`. In a container project (made by `sbx-project init`), run it in
+   the container root, not in a repo root: `sbx-broker` finds the marker in its folder or above, so `sbx/`,
+   `repos/<repo>` and `sbx-hub/` all find it, and no repo or hub gets an untracked file. It reads no secret. It
+   writes the marker `.sbx-broker` (the name only) and creates `~/.config/sbx-broker/namespaces/<ns>.yaml` with mode
+   0600, comments only. It never overwrites a namespace file, and it stops when the marker names another namespace.
 3. **Plan the file** from [the template](../templates/namespace.yaml):
    - Secrets: a name (`a-z`, `0-9`, `-`, at most 41 characters) and its fetch command as an argv list. Name the
      program by its absolute path. A shell runs only with `["sh", "-c", "..."]`. The command, and each file it
@@ -36,7 +38,8 @@ The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/
      a port with `lsof -nP -iTCP:<port> -sTCP:LISTEN`: no output means free.
 4. **Show the file** in full. After the owner agrees, write it with your file tools over the file that `init` made.
    Keep its mode 0600: the broker refuses a file that others can write.
-5. **The owner runs** `sbx-broker refresh` in the repo root, in their own terminal.
+5. **The owner runs** `sbx-broker refresh` in the repo root (a container project: the container root), in their own
+   terminal.
 6. **The app config:** the base URL `http://host.docker.internal:<port>` per route, and the placeholder
    `sbxb_<ns>_<secret>` (each `-` as `_`) in place of each secret. A placeholder is no secret: it may go into `env:`
    of the project file. A database URL:
