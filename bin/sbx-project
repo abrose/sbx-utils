@@ -150,6 +150,63 @@ summary() {
   } >&2
 }
 
+# create_layout: the folders of the container (the working folder).
+create_layout() {
+  mkdir -p .claude sbx repos
+}
+
+# write_settings: the Claude settings of the container: the VM-side paths of secrets the agent must not read.
+write_settings() {
+  jq -n '{permissions: {deny: ["Read(/repos/**/.env*)", "Read(/repos/**/*.pem)", "Read(/repos/**/*.key)",
+    "Read(/repos/**/id_*)"]}}' >.claude/settings.json
+}
+
+# make_hub: sbx-hub as a git repo of its own with one empty commit. The identity is fixed and the owner's git config
+# plays no part (no signing, no author).
+make_hub() {
+  git -c init.defaultBranch=main init -q sbx-hub
+  git -C sbx-hub -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
+    commit -q --allow-empty -m "hub: start"
+  hub_check "$container/sbx-hub" || die "the new hub did not pass its check"
+}
+
+# make_link: <projects root>/<project> -> <container>/sbx.
+make_link() {
+  mkdir -p "$(projects_root)"
+  ln -s "$container/sbx" "$(projects_root)/$project"
+}
+
+# clone_repos: clones each repo into repos/<name>. A password or host key prompt reaches the owner through the terminal
+# when there is one; stdin of the clone is never the answers stream. At the first failure it names the repo and prints
+# the clone command of it and of each later repo, then exits 1.
+clone_repos() {
+  local i j in=/dev/null
+  { :</dev/tty; } 2>/dev/null && in=/dev/tty
+  for i in "${!names[@]}"; do
+    git clone -q "${urls[$i]}" "repos/${names[$i]}" <"$in" || {
+      echo "cloning ${names[$i]} failed; the layout is built, clone the rest yourself, in $container:" >&2
+      for ((j = i; j < ${#names[@]}; j++)); do
+        echo "  git clone ${urls[$j]} repos/${names[$j]}" >&2
+      done
+      exit 1
+    }
+  done
+}
+
+# report: what init built and what to do next.
+report() {
+  local n
+  echo "Created $container"
+  echo "  .claude/settings.json"
+  echo "  sbx/                      linked from $(projects_root)/$project"
+  echo "  sbx-hub/"
+  for n in ${names[@]+"${names[@]}"}; do
+    echo "  repos/$n/"
+  done
+  echo
+  echo "Next: start Claude in $container and ask for the sbx setup of this project."
+}
+
 cmd_init() {
   local project container
   local -a names urls
@@ -159,7 +216,12 @@ cmd_init() {
   ask_repos
   summary "$container"
   confirm || die "Nothing was created."
-  # Task 3 creates the container layout here.
+  create_layout
+  write_settings
+  make_hub
+  make_link
+  clone_repos
+  report
 }
 
 case ${1:-} in

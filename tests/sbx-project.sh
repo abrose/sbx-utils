@@ -43,7 +43,18 @@ setup() {
   export GIT_CONFIG_GLOBAL=$tmp/gitconfig
   container=$tmp/c
   mkdir -p "$HOME" "$container"
-  : >"$GIT_CONFIG_GLOBAL"
+  printf '[url "file://%s/origin/"]\n\tinsteadOf = https://example.test/\n' "$tmp" >"$GIT_CONFIG_GLOBAL"
+  make_origin alpha
+  make_origin beta
+}
+
+# make_origin <name>: a bare repo $tmp/origin/<name>.git with one commit, cloned offline through the insteadOf redirect.
+make_origin() {
+  mkdir -p "$tmp/origin" "$tmp/seed/$1"
+  git -c init.defaultBranch=main init -q "$tmp/seed/$1"
+  git -C "$tmp/seed/$1" -c user.name=seed -c user.email=seed@localhost -c commit.gpgsign=false \
+    commit -q --allow-empty -m seed
+  git clone -q --bare "$tmp/seed/$1" "$tmp/origin/$1.git"
 }
 
 test_usage() {
@@ -63,11 +74,11 @@ test_refuses_not_empty() {
   [ ! -e "$container/sbx" ] || fail "created"
 }
 
-# needs Task 3
 test_ds_store_allowed() {
   touch "$container/.DS_Store"
   run_init $'demo\n\ny\n'
   assert_eq 0 "$rc"
+  [ -d "$container/sbx-hub/.git" ] || fail "not created"
 }
 
 test_refuses_in_repo() {
@@ -237,8 +248,63 @@ test_no_answer() {
 test_yes_answers() {
   run_init $'demo\n\nYES\n'
   assert_eq 0 "$rc"
+  container=$tmp/c2
+  mkdir "$container"
+  run_init $'demo2\n\ny\n'
+  assert_eq 0 "$rc"
+}
+
+test_full_run() {
+  local c
+  run_init $'demo\nhttps://example.test/alpha.git\nhttps://example.test/beta.git\n\ny\n'
+  assert_eq 0 "$rc"
+  c=$(cd "$container" && pwd -P)
+  assert_eq "$c/sbx" "$(readlink "$SBX_PROJECTS/demo")"
+  [ -d "$c/sbx" ] && [ -z "$(ls -A "$c/sbx")" ] || fail "sbx/ not empty"
+  assert_eq "https://example.test/alpha.git" "$(git -C "$c/repos/alpha" config remote.origin.url)"
+  assert_eq 1 "$(git -C "$c/sbx-hub" rev-list --count HEAD)"
+  assert_eq "sbx-project <sbx-project@localhost>|hub: start" "$(git -C "$c/sbx-hub" log -1 --format='%an <%ae>|%s')"
+  assert_eq "" "$(git -C "$c/sbx-hub" ls-files)"
+  jq -e '.permissions.deny == ["Read(/repos/**/.env*)","Read(/repos/**/*.pem)","Read(/repos/**/*.key)","Read(/repos/**/id_*)"]' \
+    "$c/.claude/settings.json" >/dev/null || fail "deny rules"
+  grep -qF "Next: start Claude in $c" "$tmp/out" || fail "next line"
+}
+
+test_zero_repos() {
   run_init $'demo\n\ny\n'
   assert_eq 0 "$rc"
+  [ -d "$container/repos" ] && [ -z "$(ls -A "$container/repos")" ] || fail "repos/"
+}
+
+test_hub_passes_check() {
+  run_init $'demo\n\ny\n'
+  (
+    . "$root/lib/hub.sh"
+    hub_check "$container/sbx-hub"
+  ) || fail "hub_check refused"
+}
+
+test_space_in_path() {
+  container="$tmp/client app"
+  mkdir "$container"
+  run_init $'demo\nhttps://example.test/alpha.git\n\ny\n'
+  assert_eq 0 "$rc"
+  [ -d "$container/repos/alpha/.git" ] || fail "clone"
+}
+
+test_clone_fails() {
+  run_init $'demo\nhttps://example.test/alpha.git\nhttps://example.test/missing.git\nhttps://example.test/beta.git\n\ny\n'
+  assert_eq 1 "$rc"
+  assert_err_has "missing"
+  assert_err_has "git clone https://example.test/missing.git repos/missing"
+  assert_err_has "git clone https://example.test/beta.git repos/beta"
+  [ -L "$SBX_PROJECTS/demo" ] && [ -d "$container/sbx-hub/.git" ] && [ -d "$container/repos/alpha" ] || fail "layout not kept"
+}
+
+test_owner_git_identity_unused() {
+  git config --file "$GIT_CONFIG_GLOBAL" user.email owner@example.test
+  run_init $'demo\n\ny\n'
+  assert_eq "sbx-project@localhost" "$(git -C "$container/sbx-hub" log -1 --format=%ae)"
 }
 
 test_projects_root_relative() {
