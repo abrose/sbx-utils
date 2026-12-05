@@ -23,14 +23,23 @@ die() {
   exit 1
 }
 
+# folder_empty: status 0 when the working folder holds no entry besides .DS_Store.
+folder_empty() {
+  [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .DS_Store)" ]
+}
+
+# name_free <name>: status 0 when <projects root>/<name> does not exist, also not as a broken link.
+name_free() {
+  [ ! -e "$(projects_root)/$1" ] && [ ! -L "$(projects_root)/$1" ]
+}
+
 # check_folder: the refusals for the working folder: git missing, an entry besides .DS_Store, a git repo around it.
 check_folder() {
   local tool
   for tool in git jq gitleaks; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
   done
-  [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .DS_Store)" ] ||
-    die "this folder is not empty: run sbx-project init in an empty folder"
+  folder_empty || die "this folder is not empty: run sbx-project init in an empty folder"
   local top
   if top=$(git rev-parse --show-toplevel 2>/dev/null); then
     die "this folder is inside the git repo $top: run sbx-project init in a folder outside any repo"
@@ -70,7 +79,7 @@ ask_name() {
       echo "a project name is required" >&2
     elif ! name_ok "$answer"; then
       echo "that is not a valid project name: use a-z, 0-9 and -, start with a letter or digit, at most 37 characters" >&2
-    elif [ -e "$(projects_root)/$answer" ] || [ -L "$(projects_root)/$answer" ]; then
+    elif ! name_free "$answer"; then
       echo "that project name is taken: $(projects_root)/$answer exists" >&2
     else
       project=$answer
@@ -84,6 +93,11 @@ repo_name_of() {
   local name=${1%/}
   name=${name##*[/:]}
   echo "${name%.git}"
+}
+
+# lower <text>: prints the text in lower case (bash 3.2 has no ${x,,}).
+lower() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
 }
 
 # ask_repos: asks for repo URLs until an empty line; fills the arrays names and urls. EOF ends the list.
@@ -109,9 +123,13 @@ ask_repos() {
       echo "the last part of that URL is not a valid repo name" >&2
       continue
     fi
+    # The Mac's file system ignores case, so names that differ only in case collide in repos/.
     for known in ${names[@]+"${names[@]}"}; do
       if [ "$known" = "$name" ]; then
         echo "$name is already in the list" >&2
+        continue 2
+      elif [ "$(lower "$known")" = "$(lower "$name")" ]; then
+        echo "$name is already in the list as $known: the Mac ignores case in folder names" >&2
         continue 2
       fi
     done
@@ -153,47 +171,104 @@ summary() {
   } >&2
 }
 
-# create_layout: the folders of the container (the working folder).
-create_layout() {
-  mkdir -p .claude sbx repos
+# recheck: after the go-ahead and before the first write, the name and the folder are checked again: either can change
+# while the owner reads the summary.
+recheck() {
+  name_free "$project" || die "that project name is taken now: $(projects_root)/$project exists. Nothing was created."
+  folder_empty || die "this folder is not empty any more. Nothing was created."
 }
 
-# write_settings: the Claude settings of the container: the VM-side paths of secrets the agent must not read.
-write_settings() {
+# The steps of the build. Each returns 1 on a failure (they run in an || list, where set -e does not apply).
+
+# create_layout: the folders of the container (the working folder); an existing one is a failure, never reused.
+create_layout() {
+  mkdir .claude sbx repos
+}
+
+# write_settings: the Claude settings of the container: the Mac-side paths below repos/ of the secret files that a
+# Claude started in the container must not read. noclobber: an existing file is never overwritten.
+write_settings() (
+  set -o noclobber
   jq -n '{permissions: {deny: ["Read(/repos/**/.env*)", "Read(/repos/**/*.pem)", "Read(/repos/**/*.key)",
     "Read(/repos/**/id_*)"]}}' >.claude/settings.json
-}
+)
 
-# make_hub: sbx-hub as a git repo of its own with one empty commit. The identity is fixed and the owner's git config
-# plays no part (hub_git_env turns the global and system config off: no hook, no template, no signing, no author).
+# make_hub: sbx-hub as a git repo of its own with one empty commit, by a fixed identity. Nothing of the owner's git
+# setup plays a part: hub_git_env turns the global and system config off (hook path, template, signing, user); the
+# identity variables of git, which win over user.*, are unset; the template is empty, as a template hook would stay in
+# sbx-hub/.git/hooks, which the VM reads; and no hook runs at the commit.
 make_hub() {
   (
     hub_git_env
-    git -c init.defaultBranch=main init -q sbx-hub
-    git -C sbx-hub -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
-      commit -q --allow-empty -m "hub: start"
-  )
-  hub_check "$container/sbx-hub" || die "the new hub did not pass its check"
+    unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_TEMPLATE_DIR
+    git -c init.defaultBranch=main init -q --template= sbx-hub &&
+      git -C sbx-hub -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
+        -c core.hooksPath=/dev/null commit -q --allow-empty -m "hub: start"
+  ) || return 1
+  hub_check "$container/sbx-hub" || {
+    echo "the new hub did not pass its check" >&2
+    return 1
+  }
 }
 
-# make_link: <projects root>/<project> -> <container>/sbx.
+# make_link: <projects root>/<project> -> <container>/sbx. A name taken in the meantime is a failure: ln -s into an
+# existing folder would make the link inside it.
 make_link() {
-  mkdir -p "$(projects_root)"
-  ln -s "$container/sbx" "$(projects_root)/$project"
+  name_free "$project" || {
+    echo "$(projects_root)/$project exists now" >&2
+    return 1
+  }
+  mkdir -p "$(projects_root)" && ln -s "$container/sbx" "$(projects_root)/$project"
+}
+
+# clone_lines <index>: prints the git clone line of each repo from the index on.
+clone_lines() {
+  local j
+  for ((j = $1; j < ${#names[@]}; j++)); do
+    echo "  git clone ${urls[$j]} repos/${names[$j]}"
+  done
+}
+
+# next_line: the step after the build.
+next_line() {
+  echo "start Claude in $container and ask for the sbx setup of this project."
+}
+
+# stopped <step>: a step of the build failed. A run never removes what it created, and a rerun refuses a folder that is
+# not empty, so this prints on stderr what the container holds, how to finish (after a failed link) and how to start
+# over; then exits 1.
+stopped() {
+  local held="" e
+  for e in "$container"/* "$container"/.[!.]*; do
+    { [ -e "$e" ] || [ -L "$e" ]; } && held="$held ${e##*/}"
+  done
+  {
+    echo "$1 failed; $container holds:$held"
+    if [ "$1" = "making the link" ]; then
+      echo "To finish, fix the cause, then run in $container:"
+      printf '  mkdir -p %q && ln -s %q %q\n' "$(projects_root)" "$container/sbx" "$(projects_root)/$project"
+      clone_lines 0
+      echo "Then $(next_line)"
+    fi
+    echo "To start over: remove .claude, sbx, repos and sbx-hub from $container, then run sbx-project init there again."
+  } >&2
+  exit 1
 }
 
 # clone_repos: clones each repo into repos/<name>. A password or host key prompt reaches the owner through the terminal
 # when there is one; stdin of the clone is never the answers stream. At the first failure it names the repo and prints
-# the clone command of it and of each later repo, then exits 1.
+# the clone command of it and of each later repo and the next step, all on stderr, then exits 1.
 clone_repos() {
-  local i j in=/dev/null
+  local i in=/dev/null
   { :</dev/tty; } 2>/dev/null && in=/dev/tty
   for i in "${!names[@]}"; do
+    echo "Cloning ${names[$i]}..." >&2
     git clone -q "${urls[$i]}" "repos/${names[$i]}" <"$in" || {
-      echo "cloning ${names[$i]} failed; the layout is built, clone the rest yourself, in $container:" >&2
-      for ((j = i; j < ${#names[@]}; j++)); do
-        echo "  git clone ${urls[$j]} repos/${names[$j]}" >&2
-      done
+      {
+        echo "cloning ${names[$i]} failed; the layout is built, clone the rest yourself, in $container:"
+        clone_lines "$i"
+        echo "Then $(next_line)"
+      } >&2
       exit 1
     }
   done
@@ -210,7 +285,7 @@ report() {
     echo "  repos/$n/"
   done
   echo
-  echo "Next: start Claude in $container and ask for the sbx setup of this project."
+  echo "Next: $(next_line)"
 }
 
 cmd_init() {
@@ -222,10 +297,11 @@ cmd_init() {
   ask_repos
   summary "$container"
   confirm || die "Nothing was created."
-  create_layout
-  write_settings
-  make_hub
-  make_link
+  recheck
+  create_layout || stopped "making the folders"
+  write_settings || stopped "writing .claude/settings.json"
+  make_hub || stopped "making the hub"
+  make_link || stopped "making the link"
   clone_repos
   report
 }

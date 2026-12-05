@@ -14,7 +14,7 @@ task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
 | `bin/sbx-agent` | The SSH agent for sbx: install, uninstall, load, status, clear |
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `lib/hub.sh` | The hub checks (`hub_check`, the repo map and set) and the scan of a one-repo clone-mode project (`repo_scan`) |
-| `lib/paths.sh` | Path helpers: `stack_state`, `agent_socket`, `agent_key_record`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
+| `lib/paths.sh` | Path helpers: `stack_state`, `projects_root`, `agent_socket`, `agent_key_record`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
 | `lib/public-words.txt` | Public technology names that `sbx-report-check` lets pass as parts of project words |
 | `install.sh` | The installer: checks the prerequisites, links the tools |
 | `.claude-plugin/` | The Claude Code marketplace and plugin manifests that install the skill |
@@ -84,9 +84,10 @@ It asks on stderr and reads the answers from stdin:
    letter or digit first, 37 characters at most. A name is taken when `<projects root>/<project>` exists.
 2. `Repo URL (empty line to finish):`, again and again. A URL is `https://<host>/<path>`,
    `ssh://[<user>@]<host>/<path>` or `git@<host>:<path>`, with no user or password in an `https` URL. The repo name
-   is the last part of the path without `.git`, and it must be unique. A refusal names the repo, never the URL. Zero
-   repos is fine.
-3. A summary, then `Create? [y/N]`. Only `y` or `yes` goes on; anything else exits 1 and creates nothing.
+   is the last part of the path without `.git`, and it must be unique, in any case (the Mac's file system ignores
+   case). A refusal names the repo, never the URL. Zero repos is fine.
+3. A summary, then `Create? [y/N]`. Only `y` or `yes` goes on; anything else exits 1 and creates nothing. After the
+   `y`, it checks the name and the folder again and creates nothing when either changed in the meantime.
 
 Then it creates, in this order:
 
@@ -101,14 +102,21 @@ Then it creates, in this order:
 ```
 
 `<projects root>` is `~/.sbx-projects`, or `SBX_PROJECTS`. The hub's first commit is empty, `hub: start`, by
-`sbx-project <sbx-project@localhost>`: your name and email stay out of the history that the VM reads, and your global
-git config (signing included) does not apply. The clones come last, because they are the only network step; they use
-your own git and SSH setup, not the agent of sbx. When a clone fails, the command names the repo, prints the
-`git clone` lines of that repo and of each repo after it, and exits 1. A run never removes what it created.
+`sbx-project <sbx-project@localhost>`: your name and email stay out of the history that the VM reads, and your git
+setup does not apply: not your global config (signing included), not the `GIT_AUTHOR_*` and `GIT_COMMITTER_*`
+variables, not a git template (`sbx-hub/.git/hooks` stays empty), and no hook runs. The clones come last, because
+they are the only network step; they use your own git and SSH setup, not the agent of sbx. When a clone fails, the
+command names the repo, prints the `git clone` lines of that repo and of each repo after it and the next step, and
+exits 1. A run never removes what it created: when an earlier step fails, the command prints what the container
+holds, how to finish (after a failed link: the `ln -s` line) and how to start over, and exits 1.
 
 Next: start Claude in `<container>` and ask for the sbx setup of this project. The skill writes `sbx/sbxenv.yaml`
 with the hub as `workspace.path`, as the absolute physical path of `<container>/sbx-hub`. `sbx-task` needs no change:
 it finds the project through the link, and the hub is a sibling of the project folder, so they do not overlap.
+
+**Before you start Claude in `<container>` with an agent's branch checked out in `repos/<repo>`**, review that
+branch's `CLAUDE.md` and `.claude/` like any other file of the change, or check out the default branch first. The
+agent wrote them in the VM, and a Claude started in the container can load them as instructions.
 
 Exit codes: 0 done; 1 a refusal, a "no", end of input at the name or the confirmation, or a failed step; 2 usage.
 

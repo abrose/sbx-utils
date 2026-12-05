@@ -202,6 +202,12 @@ test_url_duplicate_name() {
   assert_err_has "alpha is already in the list"
 }
 
+test_url_duplicate_name_case() {
+  run_init $'demo\nhttps://example.test/a/alpha.git\nhttps://example.test/b/Alpha.git\n\nn'
+  assert_err_has "Alpha is already in the list as alpha"
+  assert_eq 0 "$(count_err "  Alpha")"
+}
+
 test_url_subgroup_name() {
   run_init $'demo\ngit@gitlab.example.com:group/sub/alpha.git\n\nn'
   assert_err_has "alpha"
@@ -299,8 +305,76 @@ test_clone_fails() {
   assert_err_has "git clone https://example.test/missing.git repos/missing"
   assert_err_has "git clone https://example.test/beta.git repos/beta"
   assert_err_lacks "repos/alpha"
+  assert_err_has "Cloning alpha..."
+  assert_err_has "Then start Claude in"
   ! grep -qF "Next:" "$tmp/out" || fail "Next line printed"
   [ -L "$SBX_PROJECTS/demo" ] && [ -d "$container/sbx-hub/.git" ] && [ -d "$container/repos/alpha" ] || fail "layout not kept"
+}
+
+# wait_err <fixed text>: waits up to 10 s until stderr holds the text.
+wait_err() {
+  local _
+  for _ in $(seq 100); do
+    grep -qF -- "$1" "$tmp/err" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  fail "stderr never showed [$1]"
+}
+
+# run_init_change <command>: answers demo and no repos, runs the command once the confirmation is asked, then answers y.
+run_init_change() {
+  rc=0
+  (cd "$container" && {
+    printf 'demo\n\n'
+    wait_err "Create? [y/N]"
+    eval "$1"
+    printf 'y\n'
+  } | "$bash_bin" "$cmd" init >"$tmp/out" 2>"$tmp/err") || rc=$?
+}
+
+test_name_taken_before_go_ahead() {
+  mkdir -p "$SBX_PROJECTS"
+  run_init_change "ln -s '$tmp/missing' '$SBX_PROJECTS/demo'"
+  assert_eq 1 "$rc"
+  assert_err_has "taken now"
+  assert_err_has "Nothing was created."
+  assert_empty_container
+  assert_eq "$tmp/missing" "$(readlink "$SBX_PROJECTS/demo")"
+}
+
+test_folder_filled_before_go_ahead() {
+  run_init_change "mkdir '$container/.claude'"
+  assert_eq 1 "$rc"
+  assert_err_has "not empty any more"
+  assert_eq ".claude" "$(ls -A "$container")"
+  [ ! -e "$SBX_PROJECTS/demo" ] || fail "linked"
+}
+
+test_link_fails_hint() {
+  : >"$tmp/projects-file"
+  export SBX_PROJECTS=$tmp/projects-file
+  run_init $'demo\nhttps://example.test/alpha.git\n\ny\n'
+  assert_eq 1 "$rc"
+  assert_err_has "making the link failed"
+  assert_err_has "ln -s $(cd "$container" && pwd -P)/sbx $SBX_PROJECTS/demo"
+  assert_err_has "git clone https://example.test/alpha.git repos/alpha"
+  assert_err_has "To start over"
+  ! grep -qF "Next:" "$tmp/out" || fail "Next line printed"
+  [ -d "$container/sbx-hub/.git" ] && [ ! -e "$container/repos/alpha" ] || fail "layout"
+}
+
+test_hub_fails_hint() {
+  mkdir "$tmp/bin"
+  printf '#!/bin/sh\ncase " $* " in *" commit "*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v git)" >"$tmp/bin/git"
+  chmod +x "$tmp/bin/git"
+  rc=0
+  (cd "$container" && printf 'demo\n\ny\n' | PATH=$tmp/bin:$PATH "$bash_bin" "$cmd" init >"$tmp/out" 2>"$tmp/err") ||
+    rc=$?
+  assert_eq 1 "$rc"
+  assert_err_has "making the hub failed"
+  assert_err_has "To start over"
+  assert_err_lacks "ln -s"
+  [ ! -e "$SBX_PROJECTS/demo" ] || fail "linked"
 }
 
 test_owner_git_identity_unused() {
@@ -315,6 +389,27 @@ test_owner_git_identity_unused() {
   assert_eq "sbx-project@localhost" "$(git -C "$container/sbx-hub" log -1 --format=%ae)"
   assert_eq "hub: start" "$(git -C "$container/sbx-hub" log -1 --format=%B)"
   [ -d "$container/repos/alpha/.git" ] || fail "clone"
+}
+
+test_owner_git_env_identity_unused() {
+  export GIT_AUTHOR_NAME=owner GIT_AUTHOR_EMAIL=owner@example.test GIT_COMMITTER_NAME=owner \
+    GIT_COMMITTER_EMAIL=owner@example.test
+  run_init $'demo\n\ny\n'
+  assert_eq 0 "$rc"
+  assert_eq "sbx-project <sbx-project@localhost>|sbx-project <sbx-project@localhost>" \
+    "$(git -C "$container/sbx-hub" log -1 --format='%an <%ae>|%cn <%ce>')"
+}
+
+test_owner_template_hook_unused() {
+  mkdir -p "$tmp/tpl/hooks"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nprintf "\\nSigned-off-by: owner <owner@example.test>\\n" >>"$1"\n' >"$tmp/tpl/hooks/commit-msg"
+  chmod +x "$tmp/tpl/hooks/commit-msg"
+  export GIT_TEMPLATE_DIR=$tmp/tpl
+  run_init $'demo\n\ny\n'
+  assert_eq 0 "$rc"
+  assert_eq "hub: start" "$(git -C "$container/sbx-hub" log -1 --format=%B)"
+  [ ! -e "$container/sbx-hub/.git/hooks/commit-msg" ] || fail "template hook in the hub"
 }
 
 test_missing_tool_refused() {

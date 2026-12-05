@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Hub project helpers, sourced by bin/sbx-task. A hub project names the kit sbx-kit-repos, whose arg map holds the
+# Hub project helpers, sourced by bin/sbx-task and bin/sbx-project (the URL and name checks, hub_git_env and hub_check
+# for the new hub of a container). A hub project names the kit sbx-kit-repos, whose arg map holds the
 # origin URL of each repo; the workspace is the hub, a git repo that the VM reads in full (F23). Each check prints its
 # refusal to stderr and returns 1.
 

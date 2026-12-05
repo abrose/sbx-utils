@@ -69,9 +69,10 @@ and never run them.
 3. With the Read tool: the manifests (`package.json`, `pom.xml`, `build.gradle*`, `*.csproj`, `go.mod`,
    `pyproject.toml`, `Cargo.toml`), the Dockerfiles and compose files, the version files (`.nvmrc`, `.node-version`,
    `.tool-versions`), the CI files (`.github/workflows/*`, `.gitlab-ci.yml`), the package scripts and the file that a
-   dev script starts. Of a lock file the name is enough (`pnpm-lock.yaml` means pnpm). Before any Read of a compose,
-   CI or config file under `repos/`, run `grep -liE 'password|passwd|secret|token|api_key' <file>`: a file it lists
-   gets the keys-only treatment of item 5, never a whole Read.
+   dev script starts. Of a lock file the name is enough (`pnpm-lock.yaml` means pnpm). Before every whole Read of a
+   file under `repos/` (a manifest, a Dockerfile with `ENV API_KEY=...`, a compose, CI or config file), run
+   `grep -liE 'password|passwd|secret|token|api_key' <file>`: a file it lists gets the keys-only treatment of item 5,
+   never a whole Read.
 4. From these, take the layers and their kits (step 2), the port of each dev server (a `listen(<port>)`, a `--port`,
    a compose `ports:` line, an `EXPOSE`) and the setup steps for `setup/<repo>.sh`. Show the owner what you found and
    ask only what the files leave open.
@@ -84,11 +85,26 @@ and never run them.
    with the output mode `files_with_matches`. `grep -rl <word> repos/` prints file names only.
 7. Write nothing into `repos/` and run nothing from it: no file, no `npm install`, no package script, no
    `git fetch`, `pull` or `checkout`. The owner keeps the clones up to date.
-8. **The repo map:** the origin URL of each repo as the repo has it:
-   `git -C repos/<repo> config --get remote.origin.url`. Not `git remote get-url` or `git remote -v`: they apply the
-   owner's `insteadOf` rewrites and print a URL that only the Mac knows. Check each URL with the map rules of
-   [kits](kits.md) (`https://<host>/<path>`, `ssh://<host>/<path>` or `git@<host>:<path>`, no user or password). The
-   map entry is `<repo>=<URL>`. A URL that fails: name the repo, never the URL, and ask the owner for the origin URL.
+8. **The repo map:** the origin URL of each repo as the repo has it, printed only when it holds no password, no user
+   in an `https` URL and no query (a clone made by hand can hold `https://oauth2:<token>@<host>/...`):
+
+   ```bash
+   u=$(git -C repos/<repo> config --get remote.origin.url)
+   case $u in
+     *[?#]* | ssh://*:*@*) echo "<repo>: the origin URL holds a password or a query" ;;
+     ssh://*) printf '%s\n' "$u" ;;
+     *:*@*) echo "<repo>: the origin URL holds a user or password" ;;
+     *) printf '%s\n' "$u" ;;
+   esac
+   ```
+
+   It uses `config --get`, not `git remote get-url` or `git remote -v`: they apply the owner's `insteadOf` rewrites
+   and print a URL that only the Mac knows. `git@<host>:<path>` and `ssh://git@<host>/<path>` print. A withheld URL:
+   name the repo, never print the URL, and ask the owner to fix the origin URL in the terminal
+   (`git -C repos/<repo> remote set-url origin <URL>`), then run the line again. Check each printed URL with the map
+   rules of [kits](kits.md) (`https://<host>/<path>`, `ssh://[<user>@]<host>/<path>` or `git@<host>:<path>`, no user
+   or password). The map entry is `<repo>=<URL>`. A URL that fails: name the repo and ask the owner for the origin
+   URL.
 
 ### 1. Ask
 
@@ -223,7 +239,10 @@ VM. The files of the tasks are not on the Mac (topic [pushback](pushback.md)).
 In a container project, tell the owner too: after the agent pushed, its work reaches the Mac clones in `repos/`
 only through `git fetch` from origin, as git objects and refs, never a `.git` config, a hook or a work tree that the
 sandbox wrote. Read and diff that work freely; run it (a package script, `npm install`, a `.envrc`, an IDE task) only
-after a review, as with a colleague's merge request.
+after a review, as with a colleague's merge request. Before the owner starts Claude in the container with an agent's
+branch checked out in `repos/<repo>`, the owner reviews that branch's `CLAUDE.md` and `.claude/` like any other file
+of the change, or checks out the default branch first: the agent wrote them in the VM, and a Claude started in the
+container can load them as instructions.
 
 ### Isolated mode with one repo: what the VM reads
 
@@ -285,17 +304,21 @@ the lines of layers the project does not have.
 4. A hub project only: the hub and its first commit, in the owner's terminal, before the first task:
 
    ```bash
-   git init <hub> && cd <hub> && git add -A &&
-     git -c user.name=sbx-project -c user.email=sbx-project@localhost commit -m "hub: context files"
+   git init --template= <hub> && cd <hub> && git add -A &&
+     git -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
+       -c core.hooksPath=/dev/null commit -m "hub: context files"
    ```
 
-   The fixed identity keeps the owner's name and email out of the hub's history, which the VM reads. An empty hub
+   The fixed identity keeps the owner's name and email out of the hub's history, which the VM reads; no signing (an
+   SSH signature holds the owner's public key), no hook (a `commit-msg` hook can add a `Signed-off-by`) and no
+   template hook in `.git/hooks` carry them in either. An empty hub
    works too (`commit --allow-empty`). Then `git status --porcelain --ignored` prints nothing. In a container
    project, `sbx-hub/` has its first commit already; when the owner added the proposed files:
 
    ```bash
    cd <container>/sbx-hub && git add -A &&
-     git -c user.name=sbx-project -c user.email=sbx-project@localhost commit -m "hub: context files"
+     git -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
+       -c core.hooksPath=/dev/null commit -m "hub: context files"
    ```
 5. The first task, which proves the setup, and the project template, in the owner's terminal: "Run this in your
    terminal: sbx asks you to confirm, and `!` in Claude has no terminal." The `sbx secret set` lines only with

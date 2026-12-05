@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Path helpers, sourced by bin/sbx-task, bin/sbx-agent and bin/sbx-report-check. They set no global; stack_state reads
-# the environment.
+# Path helpers, sourced by bin/sbx-task, bin/sbx-agent, bin/sbx-report-check and bin/sbx-project. They set no global;
+# stack_state and projects_root read the environment.
 
 # stack_state: prints the state folder of sbx-task (task records, port blocks, template overlays) and sbx-agent.
 stack_state() {

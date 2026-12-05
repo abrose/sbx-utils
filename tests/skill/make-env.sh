@@ -2,8 +2,9 @@
 # make-env.sh <scenario> <run folder>: builds the world of one skill scenario run (spec section 9) and prints the
 # working folder of the agent. The run folder must be outside every folder with a .sbx-instance above it.
 # The world: a fake HOME, a projects root, sample repos as git repos, the stubs of tests/skill/stub first in PATH,
-# links to this repo's sbx-task and sbx-report-check, and env.sh that sets all of it. S13 also needs a run folder
-# outside every git repo: its container is made by the real sbx-project init, which refuses a folder inside one.
+# links to this repo's sbx-task, sbx-report-check and sbx-project, and env.sh that sets all of it. S13 also needs a
+# run folder outside every git repo: its container is made by the real sbx-project init, which refuses a folder inside
+# one.
 set -euo pipefail
 
 [ $# -eq 2 ] || {
@@ -35,6 +36,7 @@ mkdir -p "$run/home" "$run/projects" "$run/repos" "$run/bin" "$run/state"
 : >"$run/sandboxes"
 ln -sf "$root/bin/sbx-task" "$run/bin/sbx-task"
 ln -sf "$root/bin/sbx-report-check" "$run/bin/sbx-report-check"
+ln -sf "$root/bin/sbx-project" "$run/bin/sbx-project"
 
 cat >"$run/env.sh" <<EOF
 # Source this file in every shell command of the scenario run.
