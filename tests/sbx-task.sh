@@ -1293,6 +1293,18 @@ test_hub_new_passes_repos_and_base() {
   assert_eq "alpha,beta|dev" "$(record_of t2)"
 }
 
+test_hub_new_linked_project_folder() {
+  export STUB_EXEC_OUT=ok
+  mkdir -p "$tmp/c"
+  mv "$SBX_PROJECTS/hub" "$tmp/c/sbx"
+  mv "$hub" "$tmp/c/sbx-hub"
+  ln -s "$tmp/c/sbx" "$SBX_PROJECTS/hub"
+  hub=$(cd "$tmp/c/sbx-hub" && pwd -P)
+  yq -i ".workspace.path = \"$hub\"" "$tmp/c/sbx/sbxenv.yaml"
+  "$sbx_task" new --yes hub t1
+  assert_log_has "env create $(targs t1) --env-arg repos=alpha --env-arg base= --force $hub_file"
+}
+
 test_hub_new_empty_set() {
   export STUB_EXEC_OUT=ok
   "$sbx_task" new --yes --repos "" hub t1

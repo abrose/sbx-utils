@@ -54,6 +54,7 @@ test_links_tools() {
   assert_eq "$root/bin/sbx-task" "$(readlink "$SBX_UTILS_BIN/sbx-task")"
   assert_eq "$root/bin/sbx-report-check" "$(readlink "$SBX_UTILS_BIN/sbx-report-check")"
   assert_eq "$root/bin/sbx-agent" "$(readlink "$SBX_UTILS_BIN/sbx-agent")"
+  assert_eq "$root/bin/sbx-project" "$(readlink "$SBX_UTILS_BIN/sbx-project")"
 }
 
 test_again_is_fine() {

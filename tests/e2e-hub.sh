@@ -2,6 +2,8 @@
 # A hub project end to end in real sandboxes of the instance "check": the VM clones two public repos of the owner
 # docker into the hub, a commit in each clone keeps rm from removing the task, a push to a bare repo in the VM lets it
 # pass, and the hub's branches are saved on the Mac under refs/sandboxes/<task>/.
+# The project sits in the layout of sbx-project (<container>/sbx linked from the projects root, the hub at
+# <container>/sbx-hub), so it also proves the linked project folder of sbx-project in real sandboxes.
 # Owner-run: the create shows the sbx prompt for the GitHub kit; answer it in your terminal.
 # Needs: the base template sbx-stack-base:0 (build.sh in sbx-stack-base loads it), a clone of sbx-kit-repos (SBX_KIT_REPOS,
 # default ../sbx-kit-repos next to this repo; the kit is used from that path), and network access to github.com
@@ -33,7 +35,8 @@ task_b=check-hub-b
 mkdir -p "$root/scratchpad"
 tmp=$(mktemp -d "$root/scratchpad/e2e-hub.XXXXXX")
 export SBX_PROJECTS=$tmp/projects SBX_STACK_STATE=$tmp/state
-hub=$tmp/hub
+container=$tmp/container
+hub=$container/sbx-hub
 
 # in_project <command>...: runs the command in the project folder, so sbx uses the instance that its .sbx-instance names.
 in_project() {
@@ -110,7 +113,9 @@ removed() {
 for tool in yq git; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
 done
-mkdir -p "$SBX_PROJECTS/$project"
+# The container layout of sbx-project: the project folder is <container>/sbx, linked from the projects root.
+mkdir -p "$container/sbx" "$SBX_PROJECTS"
+ln -s "$container/sbx" "$SBX_PROJECTS/$project"
 printf 'check\n' >"$SBX_PROJECTS/$project/.sbx-instance"
 loaded=$(in_project sbx template ls | awk 'NR > 1 {print $1 ":" $2}') || fail "cannot list the templates (sbx template ls failed)"
 if ! grep -qxF -e sbx-stack-base:0 -e docker.io/library/sbx-stack-base:0 <<<"$loaded"; then
@@ -123,6 +128,7 @@ git_q init "$hub"
 printf '# hub of the check\n' >"$hub/CLAUDE.md"
 git_q -C "$hub" add -A
 git_q -C "$hub" commit -m "hub: context file"
+hub=$(cd "$hub" && pwd -P) # the workspace path is the physical path, no link in it
 [ -z "$(git -C "$hub" status --porcelain --ignored)" ] || fail "the hub is not clean"
 
 cat >"$SBX_PROJECTS/$project/sbxenv.yaml" <<EOF

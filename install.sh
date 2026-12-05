@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the prerequisites, then links sbx-task, sbx-report-check and sbx-agent into a folder of PATH. The folder is
-# ~/.local/bin, or SBX_UTILS_BIN. It installs no tool. To remove sbx-utils, delete the links. The skill comes as a
+# Checks the prerequisites, then links sbx-task, sbx-report-check, sbx-agent and sbx-project into a folder of PATH. The
+# folder is ~/.local/bin, or SBX_UTILS_BIN. It installs no tool. To remove sbx-utils, delete the links. The skill comes as a
 # Claude Code plugin from this repo (.claude-plugin), not from this script.
 set -euo pipefail
 
@@ -60,7 +60,7 @@ fi
 
 # Pairs of link and target. A link of this install is replaced; anything else is refused.
 links=("$bin/sbx-task" "$root/bin/sbx-task" "$bin/sbx-report-check" "$root/bin/sbx-report-check"
-  "$bin/sbx-agent" "$root/bin/sbx-agent")
+  "$bin/sbx-agent" "$root/bin/sbx-agent" "$bin/sbx-project" "$root/bin/sbx-project")
 
 i=0
 while [ "$i" -lt "${#links[@]}" ]; do

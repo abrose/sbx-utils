@@ -1,12 +1,14 @@
 # sbx-utils
 
-A skill and tools that put a project on Docker Sandboxes (sbx): the agent skill `sbx-utils`, `sbx-task`, which
-starts, attaches to and removes one sandbox per task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
+A skill and tools that put a project on Docker Sandboxes (sbx): the agent skill `sbx-utils`, `sbx-project`, which
+builds the folder of a project with several repos, `sbx-task`, which starts, attaches to and removes one sandbox per
+task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
+| `bin/sbx-project` | The project tool: init builds the container folder of a project with several repos |
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `bin/sbx-report-check` | The report check: prints the project words a report still holds |
 | `bin/sbx-agent` | The SSH agent for sbx: install, uninstall, load, status, clear |
@@ -18,6 +20,7 @@ starts, attaches to and removes one sandbox per task of a project, and `sbx-agen
 | `.claude-plugin/` | The Claude Code marketplace and plugin manifests that install the skill |
 | `skill/sbx-utils/` | The agent skill (see "The skill") |
 | `tests/install.sh` | Offline tests of `install.sh`, in a temp HOME |
+| `tests/sbx-project.sh` | Offline tests of `sbx-project`, in a temp folder of the system temp |
 | `tests/sbx-task.sh` | Offline tests of `sbx-task`, with a stub `sbx` |
 | `tests/sbx-report-check.sh` | Offline tests of `sbx-report-check`, in a temp HOME |
 | `tests/sbx-agent.sh` | Offline tests of `sbx-agent`, in a temp HOME under `/tmp`, with test keys and a test `ssh-agent` |
@@ -45,7 +48,7 @@ claude plugin marketplace add abrose/sbx-utils
 claude plugin install sbx-utils@sbx-utils
 ```
 
-`install.sh` links `sbx-task`, `sbx-report-check` and `sbx-agent` into `~/.local/bin` (or `SBX_UTILS_BIN`). To
+`install.sh` links `sbx-task`, `sbx-report-check`, `sbx-agent` and `sbx-project` into `~/.local/bin` (or `SBX_UTILS_BIN`). To
 update them, run `git pull`: the links point into the clone. To remove them, delete the links.
 
 The plugin is this repo: `.claude-plugin/marketplace.json` lists it, and `.claude-plugin/plugin.json` adds the folder
@@ -63,6 +66,68 @@ It installs no tool. It checks first and reports every missing part, and it link
 - the first `sbx` on the PATH is the wrapper of `sbx-instances` (`sbx-instances/bin/sbx`)
 
 A file or link of another install at a target path is refused and left as it is.
+
+## Start a project
+
+```bash
+mkdir <container> && cd <container>
+sbx-project init
+```
+
+`sbx-project init` builds the folder of a project with several repos. Run it in an empty folder (a `.DS_Store` is
+fine) that is not inside a git repo. It refuses, and changes nothing, when `git`, `jq` or `gitleaks` is missing, the
+folder holds anything else, or the folder is inside a git repo.
+
+It asks on stderr and reads the answers from stdin:
+
+1. `Project name [<default>]:` The default is the folder name, when that is a valid name: `a-z`, `0-9` and `-`, a
+   letter or digit first, 37 characters at most. A name is taken when `<projects root>/<project>` exists.
+2. `Repo URL (empty line to finish):`, again and again. A URL is `https://<host>/<path>`,
+   `ssh://[<user>@]<host>/<path>` or `git@<host>:<path>`, with no user or password in an `https` URL. The repo name
+   is the last part of the path without `.git`, and it must be unique. A refusal names the repo, never the URL. Zero
+   repos is fine.
+3. A summary, then `Create? [y/N]`. Only `y` or `yes` goes on; anything else exits 1 and creates nothing.
+
+Then it creates, in this order:
+
+```text
+<container>/                     # not a git repo
+├── .claude/settings.json        # deny rules: Claude never reads secret files below repos/
+├── sbx/                         # the project folder; the skill writes .sbx-instance and sbxenv.yaml here
+├── repos/<repo>/                # your Mac clones, from origin; never mounted, never cloned into a VM
+└── sbx-hub/                     # the hub: a git repo, an empty first commit; the workspace of every task
+
+<projects root>/<project> -> <container>/sbx     # a link; sbx-task finds the project by its name
+```
+
+`<projects root>` is `~/.sbx-projects`, or `SBX_PROJECTS`. The hub's first commit is empty, `hub: start`, by
+`sbx-project <sbx-project@localhost>`: your name and email stay out of the history that the VM reads, and your global
+git config (signing included) does not apply. The clones come last, because they are the only network step; they use
+your own git and SSH setup, not the agent of sbx. When a clone fails, the command names the repo, prints the
+`git clone` lines of that repo and of each repo after it, and exits 1. A run never removes what it created.
+
+Next: start Claude in `<container>` and ask for the sbx setup of this project. The skill writes `sbx/sbxenv.yaml`
+with the hub as `workspace.path`, as the absolute physical path of `<container>/sbx-hub`. `sbx-task` needs no change:
+it finds the project through the link, and the hub is a sibling of the project folder, so they do not overlap.
+
+Exit codes: 0 done; 1 a refusal, a "no", end of input at the name or the confirmation, or a failed step; 2 usage.
+
+### The deny rules
+
+`.claude/settings.json` holds four rules under `permissions.deny`, so a Claude started in `<container>` cannot read
+the secret files of the clones:
+
+```json
+{"permissions": {"deny": ["Read(/repos/**/.env*)", "Read(/repos/**/*.pem)", "Read(/repos/**/*.key)", "Read(/repos/**/id_*)"]}}
+```
+
+A path that starts with `/` is relative to the folder that holds `.claude/`, here `<container>`. The rules stop the
+Read tool and `@` mentions, and, best effort, Grep, Glob and the Bash commands that name the file (`cat`, `head`,
+`sed`, redirections). **They do not stop a Bash command that reads a file without naming it**, such as
+`grep -r <pattern> .` in `repos/<repo>`, or a script that opens the file itself. They are the second guard: the
+skill's rule (read the keys of a file, never the values) stays the first. `.env*` also matches `.env.example`; the
+skill reads its key names with `grep -o '^[A-Za-z_][A-Za-z0-9_]*=' <file> | sort -u`, and asks you to run that line
+yourself when a rule blocks it.
 
 ## Start a task
 
@@ -284,6 +349,7 @@ after a push and `claude plugin update sbx-utils@sbx-utils`. When a kit or sbx-b
 
 ```bash
 bash tests/sbx-task.sh    # offline, no sandboxes; the last line is N/N passed
+bash tests/sbx-project.sh # offline: sbx-project init, in a temp folder of the system temp
 bash tests/hub.sh         # offline: the hub checks and the repo scan
 bash tests/sbx-report-check.sh
 bash tests/install.sh
