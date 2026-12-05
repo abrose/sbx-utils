@@ -38,7 +38,10 @@ A new project gets a container: one folder that holds the project folder, the ow
 <projects root>/<project> -> <container>/sbx     # a link; sbx-task finds the project by its name
 ```
 
-- **Claude runs in a folder with these four entries:** it is a container. Go on with "Read the repos", then step 1.
+- **Claude runs in a folder that holds `.claude/settings.json`, `sbx/`, `repos/` and `sbx-hub/`:** it is a
+  container (a `.sbx-broker` or a `.DS_Store` there is fine). Go on with "Read the repos", then step 1.
+- **Claude runs below a container** (in `repos/<repo>`, `sbx/` or `sbx-hub/`): ask the owner to start Claude again
+  in the container root and stop here. The deny rules of `.claude/settings.json` load only from there.
 - **A new project without a container:** print this for the owner's terminal, with the reason in one line: "Run
   this in your terminal: `sbx-project init` asks questions and clones with your own git and SSH setup, and `!` in
   Claude has no terminal."
@@ -58,13 +61,17 @@ A new project gets a container: one folder that holds the project folder, the ow
 Read the clones in `repos/` before you ask: they answer most questions of step 1. Read them; never write into them
 and never run them.
 
-1. The repos: `ls -A repos/`. Each folder is one repo, and its name is the repo's name in the map.
+1. The repos: `ls -A repos/`. Each folder is one repo, and its name is the repo's name in the map. An empty
+   `repos/`: the owner first clones each repo in the terminal, in the container root,
+   `git clone <url> repos/<repo>` (the owner's own git and SSH setup), then you go on.
 2. The file list of each repo, names only:
    `find repos/<repo> -name .git -prune -o -name node_modules -prune -o -type f -print`.
 3. With the Read tool: the manifests (`package.json`, `pom.xml`, `build.gradle*`, `*.csproj`, `go.mod`,
    `pyproject.toml`, `Cargo.toml`), the Dockerfiles and compose files, the version files (`.nvmrc`, `.node-version`,
    `.tool-versions`), the CI files (`.github/workflows/*`, `.gitlab-ci.yml`), the package scripts and the file that a
-   dev script starts. Of a lock file the name is enough (`pnpm-lock.yaml` means pnpm).
+   dev script starts. Of a lock file the name is enough (`pnpm-lock.yaml` means pnpm). Before any Read of a compose,
+   CI or config file under `repos/`, run `grep -liE 'password|passwd|secret|token|api_key' <file>`: a file it lists
+   gets the keys-only treatment of item 5, never a whole Read.
 4. From these, take the layers and their kits (step 2), the port of each dev server (a `listen(<port>)`, a `--port`,
    a compose `ports:` line, an `EXPOSE`) and the setup steps for `setup/<repo>.sh`. Show the owner what you found and
    ask only what the files leave open.
@@ -73,8 +80,8 @@ and never run them.
    rule of `.claude/settings.json` blocks that line, ask the owner to run the same line with `!` in Claude: its
    output is key names only. A `*.pem`, `*.key` or `id_*` file: its name is enough. Never open such a file with
    Read, `cat`, `head`, `sed` or a script.
-6. No recursive search over `repos/` that prints lines: no `grep -r` without `-l`. `grep -rl <word> repos/` prints
-   file names only.
+6. No search over `repos/` that prints lines: no `grep -r`, `rg` or `git grep` without `-l`, and the Grep tool only
+   with the output mode `files_with_matches`. `grep -rl <word> repos/` prints file names only.
 7. Write nothing into `repos/` and run nothing from it: no file, no `npm install`, no package script, no
    `git fetch`, `pull` or `checkout`. The owner keeps the clones up to date.
 8. **The repo map:** the origin URL of each repo as the repo has it:
@@ -86,9 +93,10 @@ and never run them.
 ### 1. Ask
 
 In a container project, read the repos first (above). The answers to questions 1, 3 and 5 are there already: the
-project name is the entry of `ls -l <projects root>` that links to `<container>/sbx`, the repos are the folders of
-`repos/` with their origin URLs, and the mode is isolated on the hub `<container>/sbx-hub`. Ask the rest, and only
-what the repos leave open.
+project name is the entry that `find <projects root> -maxdepth 1 -lname "$(pwd -P)/sbx"` prints, run in the
+container root (it prints only this project's link; never list the projects root, or ask the owner), the repos are
+the folders of `repos/` with their origin URLs, and the mode is isolated on the hub `<container>/sbx-hub`. Ask the
+rest, and only what the repos leave open.
 
 Ask the owner, one question at a time:
 
@@ -277,12 +285,18 @@ the lines of layers the project does not have.
 4. A hub project only: the hub and its first commit, in the owner's terminal, before the first task:
 
    ```bash
-   git init <hub> && cd <hub> && git add -A && git commit -m "hub: context files"
+   git init <hub> && cd <hub> && git add -A &&
+     git -c user.name=sbx-project -c user.email=sbx-project@localhost commit -m "hub: context files"
    ```
 
-   An empty hub works too (`git commit --allow-empty`). Then `git status --porcelain --ignored` prints nothing. In a
-   container project, `sbx-hub/` has its first commit already; when the owner added the proposed files:
-   `cd <container>/sbx-hub && git add -A && git commit -m "hub: context files"`.
+   The fixed identity keeps the owner's name and email out of the hub's history, which the VM reads. An empty hub
+   works too (`commit --allow-empty`). Then `git status --porcelain --ignored` prints nothing. In a container
+   project, `sbx-hub/` has its first commit already; when the owner added the proposed files:
+
+   ```bash
+   cd <container>/sbx-hub && git add -A &&
+     git -c user.name=sbx-project -c user.email=sbx-project@localhost commit -m "hub: context files"
+   ```
 5. The first task, which proves the setup, and the project template, in the owner's terminal: "Run this in your
    terminal: sbx asks you to confirm, and `!` in Claude has no terminal." The `sbx secret set` lines only with
    `sbx-kit-github`, each before the create of its sandbox. A hub project may add `--repos <repo>,<repo>` (the set of

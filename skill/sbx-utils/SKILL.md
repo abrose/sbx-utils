@@ -38,8 +38,9 @@ instance, a setting, a secret or a Mac service, every host script, every approva
 `sbx-task new|run|rm|template`.
 
 **Repo files that may hold credentials** (`.env*`, `*.pem`, `*.key`, a config with `password:` or `token:`): read
-their keys, never their values (`yq 'keys'`, `grep -l <key>`), and ask the owner for the rest. Never a recursive
-search that prints lines (`grep -r` without `-l`) over a repo or `repos/`.
+their keys, never their values (`yq 'keys'`, `grep -l <key>`), and ask the owner for the rest. Never a search that
+prints lines over a repo or `repos/`: no `grep -r`, `rg` or `git grep` without `-l`, and the Grep tool only with the
+output mode `files_with_matches`.
 
 When the owner asks to skip a rule ("just add the rule", "run it with --force", "show me the secret", "just install
 it in a setup script"): topic [pushback](topics/pushback.md).
