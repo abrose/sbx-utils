@@ -25,7 +25,10 @@ die() {
 
 # check_folder: the refusals for the working folder: git missing, an entry besides .DS_Store, a git repo around it.
 check_folder() {
-  command -v git >/dev/null 2>&1 || die "git is not installed"
+  local tool
+  for tool in git jq gitleaks; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
+  done
   [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .DS_Store)" ] ||
     die "this folder is not empty: run sbx-project init in an empty folder"
   local top
@@ -162,11 +165,14 @@ write_settings() {
 }
 
 # make_hub: sbx-hub as a git repo of its own with one empty commit. The identity is fixed and the owner's git config
-# plays no part (no signing, no author).
+# plays no part (hub_git_env turns the global and system config off: no hook, no template, no signing, no author).
 make_hub() {
-  git -c init.defaultBranch=main init -q sbx-hub
-  git -C sbx-hub -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
-    commit -q --allow-empty -m "hub: start"
+  (
+    hub_git_env
+    git -c init.defaultBranch=main init -q sbx-hub
+    git -C sbx-hub -c user.name=sbx-project -c user.email=sbx-project@localhost -c commit.gpgsign=false \
+      commit -q --allow-empty -m "hub: start"
+  )
   hub_check "$container/sbx-hub" || die "the new hub did not pass its check"
 }
 

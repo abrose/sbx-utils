@@ -298,13 +298,37 @@ test_clone_fails() {
   assert_err_has "missing"
   assert_err_has "git clone https://example.test/missing.git repos/missing"
   assert_err_has "git clone https://example.test/beta.git repos/beta"
+  assert_err_lacks "repos/alpha"
+  ! grep -qF "Next:" "$tmp/out" || fail "Next line printed"
   [ -L "$SBX_PROJECTS/demo" ] && [ -d "$container/sbx-hub/.git" ] && [ -d "$container/repos/alpha" ] || fail "layout not kept"
 }
 
 test_owner_git_identity_unused() {
+  mkdir "$tmp/hooks"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nprintf "\\nSigned-off-by: owner <owner@example.test>\\n" >>"$1"\n' >"$tmp/hooks/commit-msg"
+  chmod +x "$tmp/hooks/commit-msg"
   git config --file "$GIT_CONFIG_GLOBAL" user.email owner@example.test
-  run_init $'demo\n\ny\n'
+  git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath "$tmp/hooks"
+  run_init $'demo\nhttps://example.test/alpha.git\n\ny\n'
+  assert_eq 0 "$rc"
   assert_eq "sbx-project@localhost" "$(git -C "$container/sbx-hub" log -1 --format=%ae)"
+  assert_eq "hub: start" "$(git -C "$container/sbx-hub" log -1 --format=%B)"
+  [ -d "$container/repos/alpha/.git" ] || fail "clone"
+}
+
+test_missing_tool_refused() {
+  local tool bin=$tmp/bin
+  mkdir "$bin"
+  for tool in dirname readlink find git jq basename; do
+    ln -s "$(command -v "$tool")" "$bin/$tool"
+  done
+  rc=0
+  (cd "$container" && printf 'demo\n\ny\n' | PATH=$bin "$bash_bin" "$cmd" init >"$tmp/out" 2>"$tmp/err") || rc=$?
+  assert_eq 1 "$rc"
+  assert_err_has "gitleaks is not installed"
+  assert_err_lacks "Project name"
+  assert_empty_container
 }
 
 test_projects_root_relative() {
