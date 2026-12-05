@@ -509,6 +509,11 @@ cmd_rm() {
     [ -n "$(git -C "$repo" for-each-ref refs/sandboxes/"$task"/ 2>/dev/null)" ] ||
       die "no branch of $task is saved in $repo under refs/sandboxes/$task/; $skip_note"
   fi
+  # sbx env rm without --force refuses a running sandbox, and the unpushed-work check (sbx exec) starts it: stop it
+  # after the last fetch. A failed stop (a sandbox that is already stopped, say) does not end rm: sbx env rm decides.
+  if [ "$yes" -eq 0 ] && [ "$task" != "${stopped_task:-}" ]; then
+    psbx "$PROJECT" stop "$task" || echo "sbx stop $task failed; sbx env rm refuses it if it still runs" >&2
+  fi
   psbx "$PROJECT" env rm "${args[@]}" ${sbx_force[@]+"${sbx_force[@]}"} "${files[@]}" ||
     die "sbx env rm failed for $task; state kept"
   release
@@ -536,7 +541,7 @@ saved_work() {
 
 # The kit install hooks finish before `sbx env create` returns, so the task is ready to save when cmd_new returns.
 cmd_template() {
-  local yes=() project tag base rc=0 empty_set=()
+  local yes=() project tag base rc=0 empty_set=() stopped_task=
   if [ "${1:-}" = --yes ]; then
     yes=(--yes)
     shift
@@ -557,7 +562,8 @@ cmd_template() {
     rc=1
   fi
   if [ "$rc" -eq 0 ]; then
-    psbx "$project" stop "$task" && psbx "$project" template save "$task" "$tag" || rc=$?
+    # stopped_task tells cmd_rm below that the sandbox is stopped already.
+    psbx "$project" stop "$task" && stopped_task=$task && psbx "$project" template save "$task" "$tag" || rc=$?
   fi
   if [ "$rc" -eq 0 ]; then
     base=$(base_of "$project") || rc=$?

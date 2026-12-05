@@ -54,6 +54,7 @@ case "$1 ${2:-}" in
     exit "$rc"
     ;;
   "template save") exit "${STUB_SAVE_RC:-0}" ;;
+  "stop "*) exit "${STUB_STOP_RC:-0}" ;;
 esac
 
 # exec answers in order from $STUB_EXEC_DIR when it is set: call n prints the file <n> and exits with the number in

@@ -213,6 +213,42 @@ test_rm_without_yes_does_not_force_sbx() {
   assert_log_has "env rm $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
 }
 
+# sbx env rm without --force refuses a running sandbox, and the unpushed-work check (sbx exec) starts it.
+test_rm_without_yes_stops_before_env_rm() {
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" rm t1
+  assert_eq "stop t1
+env rm $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml" "$(tail -n 2 "$STUB_LOG")"
+}
+
+test_rm_force_without_yes_stops_before_env_rm() {
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" rm --force t1
+  assert_eq "stop t1
+env rm $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml" "$(tail -n 2 "$STUB_LOG")"
+}
+
+test_rm_with_yes_does_not_stop() {
+  "$sbx_task" new --yes demo t1
+  "$sbx_task" rm --yes t1
+  assert_log_lacks "^stop"
+}
+
+# A failed stop (a sandbox that is already stopped, say) does not end rm: sbx env rm decides, and refuses a running one.
+test_rm_stop_failure_still_runs_env_rm() {
+  "$sbx_task" new --yes demo t1
+  export STUB_STOP_RC=1
+  "$sbx_task" rm t1 2>/dev/null
+  assert_log_has "env rm $(targs t1) $SBX_PROJECTS/demo/sbxenv.yaml"
+  assert_eq "" "$("$sbx_task" ls)"
+}
+
+test_template_without_yes_stops_once() {
+  "$sbx_task" template demo >/dev/null
+  assert_eq 1 "$(/usr/bin/grep -c '^stop demo-tpl$' "$STUB_LOG")"
+  assert_log_has "env rm $(targs demo-tpl) $SBX_PROJECTS/demo/sbxenv.yaml"
+}
+
 test_rm_keeps_state_when_sbx_fails() {
   local rc=0
   "$sbx_task" new --yes demo t1
