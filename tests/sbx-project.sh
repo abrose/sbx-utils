@@ -79,6 +79,153 @@ test_refuses_in_repo() {
   assert_err_has "inside the git repo"
 }
 
+assert_empty_container() {
+  [ -z "$(ls -A "$container")" ] || fail "the container is not empty: $(ls -A "$container")"
+}
+
+# count_err <fixed text>: prints how many lines of stderr hold the text.
+count_err() {
+  grep -cF -- "$1" "$tmp/err" || true
+}
+
+test_name_default_from_folder() {
+  container=$tmp/sample-node
+  mkdir "$container"
+  run_init $'\n\nn'
+  assert_eq 1 "$rc"
+  assert_err_has "Project name [sample-node]:"
+  assert_err_has "$SBX_PROJECTS/sample-node ->"
+  assert_empty_container
+}
+
+test_name_no_default_for_bad_folder() {
+  container="$tmp/Sample App"
+  mkdir "$container"
+  run_init $'\nsample-node\n\nn'
+  assert_eq 1 "$rc"
+  assert_err_lacks "Project name ["
+  assert_eq 2 "$(count_err "Project name:")"
+  assert_err_has "$SBX_PROJECTS/sample-node ->"
+}
+
+test_name_bad_then_good() {
+  run_init $'Bad_Name\nsample-node\n\nn'
+  assert_eq 1 "$rc"
+  assert_eq 1 "$(count_err "not a valid project name")"
+  assert_err_has "$SBX_PROJECTS/sample-node ->"
+}
+
+test_name_too_long() {
+  run_init "$(printf 'a%.0s' $(seq 38))"$'\nok\n\nn'
+  assert_eq 1 "$(count_err "not a valid project name")"
+  assert_err_has "$SBX_PROJECTS/ok ->"
+}
+
+test_name_longest_allowed() {
+  run_init "$(printf 'a%.0s' $(seq 37))"$'\n\nn'
+  assert_err_lacks "not a valid project name"
+  assert_err_has "$SBX_PROJECTS/$(printf 'a%.0s' $(seq 37)) ->"
+}
+
+test_name_taken_folder() {
+  mkdir -p "$SBX_PROJECTS/demo"
+  run_init $'demo\nfree\n\nn'
+  assert_err_has "taken"
+  assert_err_has "$SBX_PROJECTS/free ->"
+}
+
+test_name_taken_link() {
+  mkdir -p "$SBX_PROJECTS" "$tmp/target"
+  ln -s "$tmp/target" "$SBX_PROJECTS/demo"
+  run_init $'demo\nfree\n\nn'
+  assert_err_has "taken"
+  assert_err_has "$SBX_PROJECTS/free ->"
+}
+
+test_name_taken_broken_link() {
+  mkdir -p "$SBX_PROJECTS"
+  ln -s "$tmp/missing" "$SBX_PROJECTS/demo"
+  run_init $'demo\nfree\n\nn'
+  assert_err_has "taken"
+  assert_err_has "$SBX_PROJECTS/free ->"
+}
+
+test_url_password_refused() {
+  run_init $'demo\nhttps://u:secret@example.test/alpha.git\n\nn'
+  assert_err_has "alpha"
+  assert_err_lacks "secret"
+  assert_err_lacks "example.test"
+}
+
+test_url_helper_and_local_refused() {
+  run_init $'demo\next::sh -c x\n/tmp/alpha.git\nhttps://example.test/alpha.git\n\nn'
+  assert_eq 1 "$(count_err "not a valid repo name")"
+  assert_eq 1 "$(count_err "no local path")"
+  assert_err_has "Repos:"
+  assert_err_has "alpha"
+}
+
+test_url_bad_repo_name_refused() {
+  run_init $'demo\nhttps://example.test/a/.git\n\nn'
+  assert_err_has "not a valid repo name"
+  assert_err_lacks "example.test"
+}
+
+test_url_duplicate_name() {
+  run_init $'demo\nhttps://example.test/a/alpha.git\nhttps://example.test/b/alpha\n\nn'
+  assert_err_has "alpha is already in the list"
+}
+
+test_url_subgroup_name() {
+  run_init $'demo\ngit@gitlab.example.com:group/sub/alpha.git\n\nn'
+  assert_err_has "alpha"
+  assert_err_lacks "not a valid repo name"
+  assert_err_lacks "map URL"
+}
+
+test_answers_trimmed() {
+  run_init $'  demo \n https://example.test/alpha.git \n\nn'
+  assert_err_has "$SBX_PROJECTS/demo ->"
+  assert_err_has "alpha"
+  assert_err_lacks "refused"
+  assert_err_lacks "map URL"
+}
+
+test_no_repos_summary() {
+  run_init $'demo\n\nn'
+  assert_err_has "none (clone into repos/ later)"
+}
+
+test_eof_at_name() {
+  run_init ""
+  assert_eq 1 "$rc"
+  assert_empty_container
+}
+
+test_eof_at_confirm() {
+  run_init $'demo\n\n'
+  assert_eq 1 "$rc"
+  assert_err_has "Nothing was created."
+  assert_empty_container
+}
+
+test_no_answer() {
+  run_init $'demo\n\nn'
+  assert_eq 1 "$rc"
+  assert_err_has "Nothing was created."
+  assert_empty_container
+  run_init $'demo\n\nmaybe'
+  assert_eq 1 "$rc"
+  assert_empty_container
+}
+
+test_yes_answers() {
+  run_init $'demo\n\nYES\n'
+  assert_eq 0 "$rc"
+  run_init $'demo\n\ny\n'
+  assert_eq 0 "$rc"
+}
+
 test_projects_root_relative() {
   assert_eq "$(cd "$tmp" && pwd)/rel" "$(cd "$tmp" && SBX_PROJECTS=rel bash -c ". '$root/lib/paths.sh'; projects_root")"
 }

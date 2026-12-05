@@ -34,10 +34,127 @@ check_folder() {
   fi
 }
 
+project_name_re='^[a-z0-9][a-z0-9-]{0,36}$'
+
+# name_ok <name>: status 0 for a valid project name.
+name_ok() {
+  [[ $1 =~ $project_name_re ]]
+}
+
+# read_answer <var>: reads one line from stdin into the variable, leading and trailing blanks removed. Returns 1 at EOF
+# (a last line without a newline still counts as an answer).
+read_answer() {
+  local line
+  IFS= read -r line || [ -n "$line" ] || return 1
+  line=${line#"${line%%[![:space:]]*}"}
+  line=${line%"${line##*[![:space:]]}"}
+  printf -v "$1" '%s' "$line"
+}
+
+# ask_name: asks for the project name until it is valid and free; sets project. EOF is a "no".
+ask_name() {
+  local default="" answer prompt="Project name"
+  name_ok "$(basename "$PWD")" && default=$(basename "$PWD")
+  [ -z "$default" ] || prompt="$prompt [$default]"
+  while true; do
+    printf '%s: ' "$prompt" >&2
+    read_answer answer || {
+      echo >&2
+      die "Nothing was created."
+    }
+    [ -n "$answer" ] || answer=$default
+    if [ -z "$answer" ]; then
+      echo "a project name is required" >&2
+    elif ! name_ok "$answer"; then
+      echo "that is not a valid project name: use a-z, 0-9 and -, start with a letter or digit, at most 37 characters" >&2
+    elif [ -e "$(projects_root)/$answer" ] || [ -L "$(projects_root)/$answer" ]; then
+      echo "that project name is taken: $(projects_root)/$answer exists" >&2
+    else
+      project=$answer
+      return 0
+    fi
+  done
+}
+
+# repo_name_of <url>: prints the last part of the URL (after the last / or :), a trailing .git removed.
+repo_name_of() {
+  local name=${1%/}
+  name=${name##*[/:]}
+  echo "${name%.git}"
+}
+
+# ask_repos: asks for repo URLs until an empty line; fills the arrays names and urls. EOF ends the list.
+ask_repos() {
+  local url name known
+  names=()
+  urls=()
+  while true; do
+    printf 'Repo URL (empty line to finish): ' >&2
+    read_answer url || {
+      echo >&2
+      return 0
+    }
+    [ -n "$url" ] || return 0
+    name=$(repo_name_of "$url")
+    if ! hub_name_ok "$name"; then
+      echo "the last part of that URL is not a valid repo name" >&2
+      continue
+    fi
+    hub_url_ok "$name" "$url" || continue
+    for known in ${names[@]+"${names[@]}"}; do
+      if [ "$known" = "$name" ]; then
+        echo "$name is already in the list" >&2
+        continue 2
+      fi
+    done
+    names+=("$name")
+    urls+=("$url")
+  done
+}
+
+# confirm: asks for the go-ahead; status 0 only for y or yes in any case. EOF is a "no".
+confirm() {
+  local answer
+  printf 'Create? [y/N] ' >&2
+  read_answer answer || {
+    echo >&2
+    return 1
+  }
+  case $answer in
+    [Yy] | [Yy][Ee][Ss]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# summary: prints what init would create.
+summary() {
+  local container=$1 n
+  {
+    echo
+    echo "Container: $container"
+    echo "Link:      $(projects_root)/$project -> $container/sbx"
+    if [ "${#names[@]}" -eq 0 ]; then
+      echo "Repos:     none (clone into repos/ later)"
+    else
+      echo "Repos:"
+      for n in "${names[@]}"; do
+        echo "  $n"
+      done
+    fi
+    echo
+  } >&2
+}
+
 cmd_init() {
+  local project container
+  local -a names urls
   check_folder
-  # Tasks 2 and 3 fill the rest.
-  echo "not yet" >&2
+  container=$(pwd -P)
+  ask_name
+  ask_repos
+  summary "$container"
+  confirm || die "Nothing was created."
+  # Task 3 creates the container layout here.
 }
 
 case ${1:-} in
