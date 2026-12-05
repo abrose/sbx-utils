@@ -7,6 +7,23 @@ stack_state() {
   echo "${SBX_STACK_STATE:-$HOME/.local/state/sbx-stack}"
 }
 
+# projects_root: prints the absolute projects root, ${SBX_PROJECTS:-$HOME/.sbx-projects}. sbx runs in the project folder,
+# so a relative value is made absolute against $PWD: the paths of the project files must not depend on the working folder.
+projects_root() {
+  local root=${SBX_PROJECTS:-$HOME/.sbx-projects}
+  case $root in
+    /*) ;;
+    *)
+      if [ -d "$root" ]; then
+        root=$(cd "$root" && pwd)
+      else
+        root=$PWD/$root
+      fi
+      ;;
+  esac
+  echo "$root"
+}
+
 # agent_socket: prints the socket of the SSH agent for sbx, which launchd runs (sbx-agent install).
 agent_socket() {
   echo "$(stack_state)/ssh-agent.sock"

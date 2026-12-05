@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=../lib/paths.sh
+. "$here/../lib/paths.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/hub.sh
+. "$here/../lib/hub.sh"
+
+usage() {
+  cat >&2 <<'EOF'
+usage: sbx-project init
+
+init, run in an empty folder (the container), asks for a project name and repo URLs, then builds
+<container>/sbx, <container>/repos/<repo>, <container>/sbx-hub and <container>/.claude/settings.json,
+and links <projects root>/<project> to <container>/sbx.
+EOF
+  exit 2
+}
+
+die() {
+  echo "$*" >&2
+  exit 1
+}
+
+# check_folder: the refusals for the working folder: git missing, an entry besides .DS_Store, a git repo around it.
+check_folder() {
+  command -v git >/dev/null 2>&1 || die "git is not installed"
+  [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .DS_Store)" ] ||
+    die "this folder is not empty: run sbx-project init in an empty folder"
+  local top
+  if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    die "this folder is inside the git repo $top: run sbx-project init in a folder outside any repo"
+  fi
+}
+
+cmd_init() {
+  check_folder
+  # Tasks 2 and 3 fill the rest.
+  echo "not yet" >&2
+}
+
+case ${1:-} in
+  init)
+    [ "$#" -eq 1 ] || usage
+    cmd_init
+    ;;
+  *) usage ;;
+esac
