@@ -152,17 +152,32 @@ test_name_taken_broken_link() {
 
 test_url_password_refused() {
   run_init $'demo\nhttps://u:secret@example.test/alpha.git\n\nn'
-  assert_err_has "alpha"
+  assert_eq 1 "$(count_err "not a repo URL")"
   assert_err_lacks "secret"
   assert_err_lacks "example.test"
+  assert_err_lacks "alpha"
 }
 
 test_url_helper_and_local_refused() {
   run_init $'demo\next::sh -c x\n/tmp/alpha.git\nhttps://example.test/alpha.git\n\nn'
-  assert_eq 1 "$(count_err "not a valid repo name")"
-  assert_eq 1 "$(count_err "no local path")"
+  assert_eq 2 "$(count_err "not a repo URL")"
   assert_err_has "Repos:"
   assert_err_has "alpha"
+}
+
+test_url_fragments_never_printed() {
+  run_init $'demo\nhttps://user:secret\nssh://git:secret\nghp_x\nhttps://example.test/alpha.git\n\nn'
+  assert_eq 3 "$(count_err "not a repo URL")"
+  assert_err_lacks "secret"
+  assert_err_lacks "ghp_x"
+  assert_err_has "alpha"
+}
+
+test_url_helper_with_valid_name_refused() {
+  run_init $'demo\next::https://example.test/alpha.git\n\nn'
+  assert_eq 1 "$(count_err "not a repo URL")"
+  assert_err_lacks "example.test"
+  assert_err_lacks "alpha"
 }
 
 test_url_bad_repo_name_refused() {

@@ -95,12 +95,17 @@ ask_repos() {
       return 0
     }
     [ -n "$url" ] || return 0
+    # Nothing of the answer may reach stderr before it is a credential-free URL of an accepted shape.
+    if hub_userinfo "$url" || ! hub_url_ok x "$url" 2>/dev/null; then
+      echo "that is not a repo URL: write https://<host>/<path>, ssh://[<user>@]<host>/<path> or git@<host>:<path>" \
+        "(no user or password, no local path, no remote helper)" >&2
+      continue
+    fi
     name=$(repo_name_of "$url")
     if ! hub_name_ok "$name"; then
       echo "the last part of that URL is not a valid repo name" >&2
       continue
     fi
-    hub_url_ok "$name" "$url" || continue
     for known in ${names[@]+"${names[@]}"}; do
       if [ "$known" = "$name" ]; then
         echo "$name is already in the list" >&2
