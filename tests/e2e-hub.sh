@@ -22,8 +22,8 @@ kit_repos=$(cd "${SBX_KIT_REPOS:-$root/../sbx-kit-repos}" && pwd -P) || {
   echo "no clone of sbx-kit-repos: set SBX_KIT_REPOS" >&2
   exit 1
 }
-# The pin of sbx-kit-github in skill/sbx-utils/topics/kits.md; a change there needs the same change here (no test
-# compares them).
+# A fixed commit of sbx-kit-github, so the e2e run is repeatable. The catalog (skill/sbx-utils/topics/kits.md) names
+# the kit without a pin; move this sha forward by hand after a change of the kit.
 github_pin=ccd65013401fa13a1a8d2a6d605e7157831a00d6
 a=sbx-kits-contrib # the two public repos of the owner docker
 b=code-of-conduct

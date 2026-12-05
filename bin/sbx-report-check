@@ -277,7 +277,7 @@ comm -23 "$work/sparts.s" "$work/public.s" >"$work/sparts.c"
 # a project name in angle brackets (<acme-shop>, <acmeshop>) is still found.
 kinds='project|repo|host|port|secret|ns|task|branch|org|user|path|url|db|alias|route|sha|version|layer|instance|kit|n'
 # Public catalog pins lose only their fixed parts (owner, host, .git#ref=<sha>); the kit name and the tag stay in the
-# text and are checked like any word.
+# text and are checked like any word. A source without a pin needs no rule: its fixed parts hold no project word.
 sed -E "s/<($kinds)(-[a-z])?>/ /g" "$report" |
   sed -E -e 's#git\+https://github\.com/abrose/sbx-kit-([a-z0-9-]+)\.git\#ref=[0-9a-f]{40}# \1 #g' \
     -e 's#docker\.io/docker/sbx-kit-([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' >"$work/report.txt"

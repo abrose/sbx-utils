@@ -421,6 +421,25 @@ test_pin_keeps_client_words_checked() {
   done
 }
 
+test_public_kit_without_pin_passes() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  run_check 'kits:
+  - git+https://github.com/abrose/sbx-kit-node.git
+  - source: git+https://github.com/abrose/sbx-kit-docker.git'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+test_kit_without_pin_keeps_client_words_checked() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  run_check 'git+https://github.com/abrose/sbx-kit-quillmart.git'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+  run_check 'git+https://github.com/quillmart/sbx-kit-node.git'
+  assert_eq 1 "$rc"
+  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+}
+
 test_public_pin_with_compound_kit_name_passes() {
   s7_remote git@github.com:quillmart/sample-node.git
   # the fixture namespace holds the secret ledger_token, so `token` is a strong part there (a true flag, not a pin bug)

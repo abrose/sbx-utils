@@ -17,12 +17,12 @@ kits:
   # The repo map holds origin URLs, never a credential: https://<host>/<path>, ssh://<host>/<path> or git@<host>:<path>.
   # A GitLab repo gets the entry <repo>=git@<host>:<group>/<repo>.git and the kit sbx-kit-gitlab with its bindings and
   # secrets lines (topics/kits.md). The VM clones it over SSH: the owner runs sbx-agent install and sbx-agent load.
-  - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=<sha>   # the pin of topics/kits.md
+  - source: git+https://github.com/abrose/sbx-kit-repos.git   # the source of topics/kits.md
     args:
       map: "<repo-a>=https://github.com/<owner>/<repo-a>.git,<repo-b>=https://github.com/<owner>/<repo-b>.git"
-  - source: git+https://github.com/abrose/sbx-kit-github.git#ref=<sha>   # the pin of topics/kits.md
+  - source: git+https://github.com/abrose/sbx-kit-github.git   # the source of topics/kits.md
     args: {owner: <GitHub owner>}
-  # The skill adds one entry per layer, pinned, from topics/kits.md.
+  # The skill adds one entry per layer from topics/kits.md.
 # The workspace is the hub: a plain path outside the project folder, clone mode. A container made by sbx-project init:
 # the absolute physical path of <container>/sbx-hub (pwd -P), never ../sbx-hub (sbx may resolve .. against the link
 # <projects root>/<project>). sbx-task refuses the hub while it holds an untracked or ignored file, a stash, a

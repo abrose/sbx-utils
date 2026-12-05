@@ -11,8 +11,8 @@ args:
   port0: {required: true}        # the skill adds port1 to port9 for more Mac ports
 kits:
   - docker.io/docker/sbx-kit-claude:latest # the base image decides the Claude Code version, not this tag
-  # The skill adds one entry per layer, pinned, from topics/kits.md:
-  # - git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<sha>
+  # The skill adds one entry per layer from topics/kits.md:
+  # - git+https://github.com/abrose/sbx-kit-<layer>.git
 # The skill fills the repo path: a plain path, relative to this file or absolute, outside the project folder.
 # Isolated mode (the default) with ONE repo: the VM works on a clone. The VM can read every file of the repo, also the
 # untracked and ignored ones, so sbx-task new and run scan them for secrets and warn about .env* files (topics/setup.md).

@@ -59,7 +59,7 @@ it in a setup script"): topic [pushback](topics/pushback.md).
 | Parallel tasks | "Start three tasks for these tickets"; a task with its own repo set (`--repos`, `--base`) | [tasks](topics/tasks.md) |
 | Task care | List, attach, remove a task; `new` warns about an old base | [tasks](topics/tasks.md) |
 | Debug | Something fails in sbx, a kit, sbx-broker or `sbx-task`; a hub or repo check refuses | [debug](topics/debug.md) |
-| Update | The kit catalog has a new pin or a new kit | [tasks](topics/tasks.md) |
+| Update | The kit catalog has a new kit, or a project file still pins a kit | [tasks](topics/tasks.md) |
 
 Reference topics: [kits](topics/kits.md) (the catalog, the only source of kits), [broker](topics/broker.md)
 (sbx-broker namespaces), [report](topics/report.md) (the sanitized report: a missing kit, a bug in a kit, sbx-broker
@@ -85,7 +85,7 @@ or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [hub-sbxenv.yam
   get around a prompt.
 - **Task state:** `~/.local/state/sbx-stack` (`SBX_STACK_STATE`): `tasks/<task>.env`, `ports/<portBase>`,
   `templates/<project>.yaml`.
-- **Kit pin:** `git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<40-hex sha>`, from [kits](topics/kits.md)
-  only.
+- **Kit source:** `git+https://github.com/abrose/sbx-kit-<layer>.git`, from [kits](topics/kits.md) only. No
+  `#ref=` unless the owner asks for a pin.
 - **Base template:** `sbx-stack-base:0` with `pullPolicy: never`, built by
   [sbx-stack-base](https://github.com/abrose/sbx-stack-base).

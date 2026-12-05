@@ -347,7 +347,7 @@ back as a sanitized report.
 | `skill/sbx-utils/SKILL.md` | The hard rules, the jobs and their topics, the quick facts |
 | `skill/sbx-utils/topics/setup.md` | Check the Mac, set up a project |
 | `skill/sbx-utils/topics/tasks.md` | Parallel tasks, task care, add a layer, update |
-| `skill/sbx-utils/topics/kits.md` | The kit catalog: what each kit gives, its args, host scripts and pinned commit |
+| `skill/sbx-utils/topics/kits.md` | The kit catalog: what each kit gives, its args, host scripts and source |
 | `skill/sbx-utils/topics/broker.md` | sbx-broker namespaces |
 | `skill/sbx-utils/topics/pushback.md` | The answers when the owner asks to skip a rule |
 | `skill/sbx-utils/topics/debug.md` | The debug checks, in order |

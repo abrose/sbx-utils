@@ -18,14 +18,15 @@ report. -->
 | sbx-broker | <commit, or "not used"> | the `vcs.revision` line of `go version -m "$(command -v sbx-broker)"` |
 | Base template | `sbx-stack-base:0` or `sbx-stack-<project>:latest` | `sandboxOptions.template` of the project file, or the overlay |
 
-## Kit pins
+## Kits
 
-The `kits` entries of the project file. A pin is public; an arg value of the project is a placeholder.
+The `kits` entries of the project file. A kit source and a pin are public; an arg value of the project is a
+placeholder.
 
 ```yaml
 kits:
   - docker.io/docker/sbx-kit-claude:latest
-  - git+https://github.com/abrose/sbx-kit-<layer>.git#ref=<40-hex sha>
+  - git+https://github.com/abrose/sbx-kit-<layer>.git
 ```
 
 ## Missing kit

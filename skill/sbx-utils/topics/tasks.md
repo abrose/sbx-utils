@@ -136,7 +136,7 @@ own clones, in the VM, in the hub folder.
 1. Find the layer in [kits](kits.md). Not there: write a missing-kit report ([report](report.md)) and stop for that
    layer. No install lines, no apt lines, no network rules in its place.
 2. Write the proposed file as `sbxenv.yaml.new` in the project folder (never in a repo or another folder that a
-   sandbox can write): the kit entry with its pin and args, and the project file lines of its row (`secrets`,
+   sandbox can write): the kit entry with its source and args, and the project file lines of its row (`secrets`,
    `bindings`, `lifecycle`).
 3. Show `diff -u sbxenv.yaml sbxenv.yaml.new` in the project folder. Only after the owner agrees, move
    `sbxenv.yaml.new` over `sbxenv.yaml`; when the owner says no, delete it.
@@ -148,11 +148,14 @@ own clones, in the VM, in the hub folder.
 
 The catalog in [kits](kits.md) changes with a `git pull` in the sbx-utils clone.
 
-1. **A new pin of a kit:** find the projects that use it:
-   `grep -l 'sbx-kit-<layer>.git#ref=' <projects root>/*/sbxenv.yaml`.
-2. For each project with an older sha: show the diff from the old pin to the new one, and the change list of the
-   kit (`https://github.com/abrose/sbx-kit-<layer>/compare/<old sha>...<new sha>`).
-3. Show the diff the same way as in "Add a layer" (`sbxenv.yaml.new` in the project folder, `diff -u`). The owner
-   approves each project. Then move the file over, and offer `sbx-task template <project>`.
-4. **A new kit or capability:** name it to the owner and ask which projects need it. Each one goes through
+A kit source without `#ref=` follows the default branch of the kit repo: a new task gets the newest kit with no edit
+of the project file. A running task keeps the kit of its create; offer `sbx-task template <project>` after a kit
+change, so the project template has it too.
+
+1. **A project file that still pins a kit:** find the projects:
+   `grep -l 'sbx-kit-.*\.git#ref=' <projects root>/*/sbxenv.yaml`.
+2. For each one: propose the source of [kits](kits.md) without `#ref=`. Show the diff the same way as in "Add a
+   layer" (`sbxenv.yaml.new` in the project folder, `diff -u`). The owner approves each project. Then move the file
+   over, and offer `sbx-task template <project>`. When the owner keeps a pin on purpose, leave it.
+3. **A new kit or capability:** name it to the owner and ask which projects need it. Each one goes through
    "Add a layer".
