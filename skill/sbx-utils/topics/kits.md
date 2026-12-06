@@ -1,6 +1,6 @@
 # The kit catalog
 
-Last updated: 2026-12-05 (kit sources without a pin; `sbx-kit-docker` pulls from four more registries).
+Last updated: 2026-12-06 (new kit `sbx-kit-java`).
 
 The only source of kits for a project file. A source without `#ref=` follows the default branch of the kit repo
 (section "Kit sources").
@@ -14,6 +14,7 @@ its place.
 |---|---|---|---|---|
 | [sbx-kit-node](https://github.com/abrose/sbx-kit-node) | pnpm through corepack (the version of `packageManager`); a `node_modules` of the sandbox's own over each one of the workspace; runtime rule `registry.npmjs.org` `GET`, `HEAD`. node comes from the base image | `corepackDownloadPrompt`: `"0"` (default, no prompt) or `"1"` | none | `git+https://github.com/abrose/sbx-kit-node.git` |
 | [sbx-kit-docker](https://github.com/abrose/sbx-kit-docker) | Docker Hub pulls through one mirror on the Mac; pulls (no pushes) from Docker Hub, `mcr.microsoft.com`, `public.ecr.aws`, `ghcr.io` and `quay.io`; a disk warning; agent context. Docker, Compose and Testcontainers run in every sandbox already | `mirrorPort`: default `29500` | `host/sbx-docker-mirror` with `up`, `status`, `down` or `purge`. The owner runs `host/sbx-docker-mirror up` once per Mac (Docker Desktop running), and sets the image disk: `sbx-instance run <instance> -- settings set sandbox.disk.dockerVolume 25g`. "Check the Mac" checks that a clone exists. A `git pull` in that clone changes code that runs on the Mac | `git+https://github.com/abrose/sbx-kit-docker.git` |
+| [sbx-kit-java](https://github.com/abrose/sbx-kit-java) | One or more JDKs of one vendor, chosen at create time, sha256 checked; Maven toolchains for every JDK; an optional system `mvn`, sha512 checked; the proxy authority in each JDK's `cacerts` and the proxy in `~/.m2/settings.xml`; runtime rule `repo.maven.apache.org` `GET`, `HEAD` (Maven Central only, a deploy gets 403); agent context | `javaVersions`: default `"25"`, comma list, the first is the default; `distribution`: `temurin` (default), `zulu`, `graalvm_community`, `sap_machine` or `microsoft`; `mavenVersion`: default `""` (the wrapper only), or an exact version | none | `git+https://github.com/abrose/sbx-kit-java.git` |
 | [sbx-kit-github](https://github.com/abrose/sbx-kit-github) | `git` and `gh` for the repos of one GitHub owner; the token stays on the Mac side of the sbx proxy; SSH remotes read as HTTPS in the VM | `owner` (required): the GitHub user or organisation | none. The owner makes a fine-grained token for the project's repos only, and binds it before each create: `sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'`. The command and each file it loads stay outside every folder that a sandbox can write. Never list a repo with a self-hosted runner on a machine of the owner's; protect the default branch | `git+https://github.com/abrose/sbx-kit-github.git` |
 | [sbx-kit-repos](https://github.com/abrose/sbx-kit-repos) | The hub of a project with several repos: at each start the VM clones the repos of the task (`TASK_REPOS`) from the origin URLs of the map into the hub, on the task branch; copies `files/<repo>/` and runs `setup/<repo>.sh`; writes `~/.sbx-repos/status`. The kit allows no host: `sbx-kit-github` allows GitHub | `map` (required for a task with repos): `name=url` pairs with commas, origin URLs with no credential | The owner makes the hub (a git repo with a first commit, topic [setup](setup.md), "A project with several repos: the hub"). A GitLab repo gets a map entry `git@<host>:<group>/<repo>.git`, and the project file gets `sbx-kit-gitlab` (next row) | `git+https://github.com/abrose/sbx-kit-repos.git` |
 | [sbx-kit-gitlab](https://github.com/abrose/sbx-kit-gitlab) | `git` over SSH and `glab` for one GitLab host; the token stays on the Mac side of the sbx proxy (the VM holds a placeholder); the key stays in the separate agent on the Mac; the VM trusts only the pinned host keys; a deny list closes plain HTTP and the admin paths of the API; a note for the agent. The kit does not block approve or merge | `host` (required): the GitLab host; `hostKeys` (required): the pinned SSH host keys, `<type> <base64>` pairs with commas; `sshPort`: default `22`; `service`: the name of the kit credential, default `gitlab` | The owner runs `sbx-agent install` once, then the printed `sbx settings set` commands and `sbx daemon restart` in each instance; `sbx-agent load <key file>` once per workday; makes the token (see below); checks the GitLab settings (see below); gets the host keys from the admin of the host, not from `ssh-keyscan` alone | `git+https://github.com/abrose/sbx-kit-gitlab.git` |
@@ -52,6 +53,27 @@ kits:
   through the mirror. Images of any other registry, and hosts that containers fetch data from, need rules that no
   catalog kit has: a report, no rule.
 - An invalid `/etc/docker/daemon.json` stops the sandbox from starting: remove the task and create it again.
+
+### sbx-kit-java
+
+```yaml
+kits:
+  - source: git+https://github.com/abrose/sbx-kit-java.git
+    args:
+      javaVersions: "<default feature version>,<other versions>"   # for example "25,21"
+      distribution: <vendor of the project's CI>                  # temurin when the CI names none
+```
+
+- Take the versions and the vendor from the repos: the CI image or setup step, `.java-version`,
+  `maven.compiler.release`, the toolchains of the build. A feature version (`25`) follows new releases; an exact one
+  (`25.0.5.1+2`) is a pin.
+- Add `mavenVersion: "<x.y.z>"` only for a repo without `./mvnw`. Maven Central names a release candidate as its
+  "release": take the version from the repo, never "latest".
+- Testcontainers needs `sbx-kit-docker` beside it.
+- Maven Central is the only registry. A private registry, a Gradle build, or a build plugin that downloads from
+  another host (for example `nodejs.org`) needs a rule that no catalog kit has: a report, no rule.
+- A version that is not in `javaVersions` needs an edit of the project file and a new task; the agent cannot install
+  a JDK.
 
 ### sbx-kit-github
 
