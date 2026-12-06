@@ -1,6 +1,6 @@
 # The kit catalog
 
-Last updated: 2026-12-06 (new kit `sbx-kit-java`).
+Last updated: 2026-12-06 (new kits `sbx-kit-java` and `sbx-kit-dotnet`).
 
 The only source of kits for a project file. A source without `#ref=` follows the default branch of the kit repo
 (section "Kit sources").
@@ -15,6 +15,7 @@ its place.
 | [sbx-kit-node](https://github.com/abrose/sbx-kit-node) | pnpm through corepack (the version of `packageManager`); a `node_modules` of the sandbox's own over each one of the workspace; runtime rule `registry.npmjs.org` `GET`, `HEAD`. node comes from the base image | `corepackDownloadPrompt`: `"0"` (default, no prompt) or `"1"` | none | `git+https://github.com/abrose/sbx-kit-node.git` |
 | [sbx-kit-docker](https://github.com/abrose/sbx-kit-docker) | Docker Hub pulls through one mirror on the Mac; pulls (no pushes) from Docker Hub, `mcr.microsoft.com`, `public.ecr.aws`, `ghcr.io` and `quay.io`; a disk warning; agent context. Docker, Compose and Testcontainers run in every sandbox already | `mirrorPort`: default `29500` | `host/sbx-docker-mirror` with `up`, `status`, `down` or `purge`. The owner runs `host/sbx-docker-mirror up` once per Mac (Docker Desktop running), and sets the image disk: `sbx-instance run <instance> -- settings set sandbox.disk.dockerVolume 25g`. "Check the Mac" checks that a clone exists. A `git pull` in that clone changes code that runs on the Mac | `git+https://github.com/abrose/sbx-kit-docker.git` |
 | [sbx-kit-java](https://github.com/abrose/sbx-kit-java) | One or more JDKs of one vendor, chosen at create time, sha256 checked; Maven toolchains for every JDK; an optional system `mvn`, sha512 checked; the proxy authority in each JDK's `cacerts` and the proxy in `~/.m2/settings.xml`; runtime rule `repo.maven.apache.org` `GET`, `HEAD` (Maven Central only, a deploy gets 403); agent context | `javaVersions`: default `"25"`, comma list, the first is the default; `distribution`: `temurin` (default), `zulu`, `graalvm_community`, `sap_machine` or `microsoft`; `mavenVersion`: default `""` (the wrapper only), or an exact version | none | `git+https://github.com/abrose/sbx-kit-java.git` |
+| [sbx-kit-dotnet](https://github.com/abrose/sbx-kit-dotnet) | One or more .NET SDKs, chosen at create time, sha512 checked; the newest is the default and a repo's `global.json` picks another; ICU from the apt archive (cultures work); `~/.dotnet/tools` on `PATH` for zsh and bash login shells (`dotnet ef`); telemetry off and the NuGet revocation lookup offline, so no telemetry or revocation request is blocked; runtime rule `api.nuget.org` `GET`, `HEAD` (nuget.org only, a push gets 403); agent context | `sdkVersions`: default `"10.0"`, comma list of channels (`10.0`) or exact SDKs (`10.0.404`), from 8.0 up, the newest is the default | none | `git+https://github.com/abrose/sbx-kit-dotnet.git` |
 | [sbx-kit-github](https://github.com/abrose/sbx-kit-github) | `git` and `gh` for the repos of one GitHub owner; the token stays on the Mac side of the sbx proxy; SSH remotes read as HTTPS in the VM | `owner` (required): the GitHub user or organisation | none. The owner makes a fine-grained token for the project's repos only, and binds it before each create: `sbx secret set github --sandbox <task> --command '<absolute path of a secret store command>'`. The command and each file it loads stay outside every folder that a sandbox can write. Never list a repo with a self-hosted runner on a machine of the owner's; protect the default branch | `git+https://github.com/abrose/sbx-kit-github.git` |
 | [sbx-kit-repos](https://github.com/abrose/sbx-kit-repos) | The hub of a project with several repos: at each start the VM clones the repos of the task (`TASK_REPOS`) from the origin URLs of the map into the hub, on the task branch; copies `files/<repo>/` and runs `setup/<repo>.sh`; writes `~/.sbx-repos/status`. The kit allows no host: `sbx-kit-github` allows GitHub | `map` (required for a task with repos): `name=url` pairs with commas, origin URLs with no credential | The owner makes the hub (a git repo with a first commit, topic [setup](setup.md), "A project with several repos: the hub"). A GitLab repo gets a map entry `git@<host>:<group>/<repo>.git`, and the project file gets `sbx-kit-gitlab` (next row) | `git+https://github.com/abrose/sbx-kit-repos.git` |
 | [sbx-kit-gitlab](https://github.com/abrose/sbx-kit-gitlab) | `git` over SSH and `glab` for one GitLab host; the token stays on the Mac side of the sbx proxy (the VM holds a placeholder); the key stays in the separate agent on the Mac; the VM trusts only the pinned host keys; a deny list closes plain HTTP and the admin paths of the API; a note for the agent. The kit does not block approve or merge | `host` (required): the GitLab host; `hostKeys` (required): the pinned SSH host keys, `<type> <base64>` pairs with commas; `sshPort`: default `22`; `service`: the name of the kit credential, default `gitlab` | The owner runs `sbx-agent install` once, then the printed `sbx settings set` commands and `sbx daemon restart` in each instance; `sbx-agent load <key file>` once per workday; makes the token (see below); checks the GitLab settings (see below); gets the host keys from the admin of the host, not from `ssh-keyscan` alone | `git+https://github.com/abrose/sbx-kit-gitlab.git` |
@@ -74,6 +75,25 @@ kits:
   another host (for example `nodejs.org`) needs a rule that no catalog kit has: a report, no rule.
 - A version that is not in `javaVersions` needs an edit of the project file and a new task; the agent cannot install
   a JDK.
+
+### sbx-kit-dotnet
+
+```yaml
+kits:
+  - source: git+https://github.com/abrose/sbx-kit-dotnet.git
+    args:
+      sdkVersions: "<channels or exact SDKs>"   # for example "10.0,8.0"; the newest is the default, not the first
+```
+
+- Take the channels from the repos: `TargetFramework` (`net10.0` is channel `10.0`), the CI image or setup step,
+  `global.json`. A channel (`10.0`) follows new SDKs; an exact SDK (`10.0.404`) is a pin. The newest SDK is the
+  default; a repo's `global.json` picks another SDK of the list, so list each SDK a `global.json` names.
+- Testcontainers needs `sbx-kit-docker` beside it (v0.2.0 or newer for images from `mcr.microsoft.com`).
+- nuget.org is the only feed. A private feed, a workload (Aspire, MAUI) or a package that downloads from another host
+  needs a rule that no catalog kit has: a report, no rule.
+- An SDK that is not in `sdkVersions` needs an edit of the project file and a new task; the agent cannot install one.
+- A project template keeps the SDKs and ICU: a create from it downloads an SDK only when a channel has a newer one
+  than the template (or the list has a new entry), and removes the SDKs that left the list.
 
 ### sbx-kit-github
 
