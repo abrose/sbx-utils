@@ -1180,6 +1180,22 @@ saved_ref() {
   git -C "$repo" update-ref "refs/sandboxes/$1/main" HEAD
 }
 
+# sandbox-t1 first of 8000 remotes: grep -q exits at the match while git remote still writes (SC2337); the remote must
+# still be removed.
+test_rm_clone_removes_remote_before_much_output() {
+  local out i
+  clone_project "{path: ../../clone-repo, clone: true}"
+  "$sbx_task" new --yes cl t1
+  vm_remote t1
+  for ((i = 0; i < 8000; i++)); do
+    printf '[remote "zz-pad-%05d-xxxxxxxxxxxxxxxxxxxx"]\n\turl = /nonexistent\n' "$i"
+  done >>"$repo/.git/config"
+  assert_eq sandbox-t1 "$(git -C "$repo" remote | head -n 1)"
+  out=$("$sbx_task" rm --yes t1 2>&1)
+  case $out in *"removed the remote sandbox-t1"*) ;; *) fail "output: $(tail -c 300 <<<"$out")" ;; esac
+  ! grep -qxF sandbox-t1 <<<"$(git -C "$repo" remote)" || fail "the remote is still there"
+}
+
 test_new_clone_refuses_saved_work() {
   local rc=0 err
   clone_project "{path: ../../clone-repo, clone: true}"
@@ -1262,6 +1278,22 @@ test_new_yes_refuses_github_kit() {
   "$sbx_task" rm --yes t1 2>/dev/null || rc=$?
   assert_eq 1 "$rc"
   assert_log_lacks "^env rm"
+}
+
+# The kit name only in an escaped YAML string, then 2 MB of strings: grep -q exits at the match, and yq, still writing,
+# must not turn the refusal into a pass (SC2337).
+test_new_yes_refuses_escaped_github_kit_before_much_output() {
+  local rc=0 err pad
+  pad=$(printf '%*s' 2000000 '' | tr ' ' a)
+  host_project "kits:
+  - source: \"git+https://github.com/abrose/sbx-kit-git\\x68ub.git\"
+    args: {owner: \"$pad\"}"
+  ! grep -qF sbx-kit-github "$SBX_PROJECTS/host/sbxenv.yaml" || fail "the fixture names the kit literally"
+  err=$("$sbx_task" new --yes host t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"names sbx-kit-github"*) ;; *) fail "stderr: $(head -c 300 <<<"$err")" ;; esac
+  no_state
+  assert_log_lacks "^env create"
 }
 
 test_new_yes_refuses_gitlab_kit() {

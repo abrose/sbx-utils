@@ -155,7 +155,7 @@ add_namespace() {
   [ -n "$ns" ] || return 0
   add_strong "$ns"
   # a name outside the namespace rule is no file name; its words were added above
-  printf '%s\n' "$ns" | grep -qE '^[a-z0-9]{1,16}$' || return 0
+  grep -qE '^[a-z0-9]{1,16}$' <<<"$ns" || return 0
   nsfile=${SBX_BROKER_CONFIG_DIR:-$HOME/.config/sbx-broker/namespaces}/$ns.yaml
   [ -f "$nsfile" ] || die "$1/.sbx-broker names the namespace $ns, but its file $nsfile is missing"
   keys=$(yq -r '(.secrets // {}) | keys | .[]' "$nsfile" 2>/dev/null) || die "cannot read the namespace file of $1"

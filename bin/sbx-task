@@ -176,7 +176,7 @@ has_sandbox() {
 # refused too: its token is bound with a host command (sbx secret set github --command), and the owner approves that.
 yes_keys=' schemaVersion agent args kits workspace env ports sandboxOptions '
 guard_yes() {
-  local keys k
+  local keys k strs
   keys=$(yq -r 'keys | .[]' "$1") || die "cannot read project file: $1"
   for k in $keys; do
     case $yes_keys in
@@ -185,7 +185,10 @@ guard_yes() {
         "so sbx asks the owner" ;;
     esac
   done
-  if grep -qF sbx-kit-github "$1" || yq -r '.. | select(tag == "!!str")' "$1" | grep -qF sbx-kit-github; then
+  # All strings first, then grep: in a pipe, grep -q exits at the first match, and the SIGPIPE of yq would make the
+  # pipe fail under pipefail (SC2337), so the guard would pass.
+  strs=$(yq -r '.. | select(tag == "!!str")' "$1") || die "cannot read project file: $1"
+  if grep -qF sbx-kit-github "$1" || grep -qF sbx-kit-github <<<"$strs"; then
     die "$1 names sbx-kit-github, whose token comes from a host command: run sbx-task without --yes in a terminal," \
       "so sbx asks the owner"
   fi
@@ -556,8 +559,11 @@ fetch_work() {
 
 # After a clone-mode rm: say where the branches are, and drop the remote sandbox-<task> if sbx left it in the repo.
 saved_work() {
+  local remotes
   echo "the branches of $task are in $1 under refs/sandboxes/$task/"
-  if git -C "$1" remote | grep -qxF "sandbox-$task"; then
+  # The list first, then grep: in a pipe, grep -q could stop git remote early, and pipefail would fail the pipe (SC2337).
+  remotes=$(git -C "$1" remote 2>/dev/null) || remotes=""
+  if grep -qxF "sandbox-$task" <<<"$remotes"; then
     if git -C "$1" remote remove "sandbox-$task" >/dev/null 2>&1; then
       echo "removed the remote sandbox-$task from $1 (the refs under refs/sandboxes/$task/ stay)"
     else

@@ -72,7 +72,7 @@ test_case_insensitive() {
 test_remote_parts() {
   run_check 'It clones acme-orders.'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF acme-orders || fail "no acme-orders in [$out]"
+  grep -qxF acme-orders <<<"$out" || fail "no acme-orders in [$out]"
 }
 
 test_remote_host() {
@@ -217,7 +217,7 @@ test_github_remote_org_and_repo_flagged() {
   assert_eq zorbco "$out"
   run_check 'It clones github.com/zorbco/flux-api.'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF flux-api || fail "no flux-api in [$out]"
+  grep -qxF flux-api <<<"$out" || fail "no flux-api in [$out]"
 }
 
 test_lettered_placeholders_stripped() {
@@ -383,21 +383,21 @@ test_repo_name_with_tech_part_still_flagged() {
   s7_remote
   run_check 'The sample-java-pg build fails.'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF sample-java-pg || fail "no sample-java-pg in [$out]"
+  grep -qxF sample-java-pg <<<"$out" || fail "no sample-java-pg in [$out]"
 }
 
 test_org_still_flagged_with_tech_repo() {
   s7_remote
   run_check 'The org quillmart owns it.'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+  grep -qxF quillmart <<<"$out" || fail "no quillmart in [$out]"
 }
 
 test_other_part_still_flagged() {
   s7_remote git@github.com:quillmart/ledger-java.git
   run_check 'The ledger fails.'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF ledger || fail "no ledger in [$out]"
+  grep -qxF ledger <<<"$out" || fail "no ledger in [$out]"
 }
 
 test_public_pin_passes() {
@@ -417,7 +417,7 @@ test_pin_keeps_client_words_checked() {
     word=${probe##*:}
     run_check "${probe%:*}"
     assert_eq 1 "$rc"
-    printf '%s\n' "$out" | grep -qxF "$word" || fail "no $word in [$out] for $probe"
+    grep -qxF "$word" <<<"$out" || fail "no $word in [$out] for $probe"
   done
 }
 
@@ -434,10 +434,10 @@ test_kit_without_pin_keeps_client_words_checked() {
   s7_remote git@github.com:quillmart/sample-node.git
   run_check 'git+https://github.com/abrose/sbx-kit-quillmart.git'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+  grep -qxF quillmart <<<"$out" || fail "no quillmart in [$out]"
   run_check 'git+https://github.com/quillmart/sbx-kit-node.git'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+  grep -qxF quillmart <<<"$out" || fail "no quillmart in [$out]"
 }
 
 test_public_pin_with_compound_kit_name_passes() {
@@ -460,14 +460,14 @@ test_public_word_passes_as_weak_word() {
   printf '# ledger app\nagent: sbx-kit-claude\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'The ledger fails.'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF ledger || fail "no ledger in [$out]"
+  grep -qxF ledger <<<"$out" || fail "no ledger in [$out]"
 }
 
 test_foreign_pin_flagged() {
   s7_remote git@github.com:quillmart/sample-node.git
   run_check 'git+https://github.com/quillmart/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c'
   assert_eq 1 "$rc"
-  printf '%s\n' "$out" | grep -qxF quillmart || fail "no quillmart in [$out]"
+  grep -qxF quillmart <<<"$out" || fail "no quillmart in [$out]"
 }
 
 test_git_suffix_dropped() {
@@ -510,7 +510,7 @@ multi_repo() {
 flagged() {
   run_check "$2"
   assert_eq 1 "$rc" || return 1
-  printf '%s\n' "$out" | grep -qxF "$1" || fail "no $1 in [$out] for [$2]"
+  grep -qxF "$1" <<<"$out" || fail "no $1 in [$out] for [$2]"
 }
 
 test_multi_repo_names_flagged() {

@@ -88,7 +88,7 @@ pass "rm refuses unpushed work: $out"
 
 in_project sbx exec check-e2e-a git -C work push -q -u origin HEAD >/dev/null 2>&1 || fail "push from the VM"
 "$sbx_task" rm --yes check-e2e-a >/dev/null || fail "rm after the push"
-! in_project sbx ls | awk '{print $1}' | grep -qx check-e2e-a || fail "check-e2e-a is gone"
+! grep -qx check-e2e-a <<<"$(in_project sbx ls | awk '{print $1}')" || fail "check-e2e-a is gone"
 pass "rm after the push, check-e2e-a is gone"
 
 t0=$SECONDS
@@ -130,21 +130,21 @@ in_clone() {
 in_clone sbx exec check-e2e-c git commit -q --allow-empty -m vm-work >/dev/null || fail "commit in the VM of check-e2e-c"
 vm_sha=$(in_clone sbx exec check-e2e-c git rev-parse HEAD) || fail "rev-parse in the VM of check-e2e-c"
 vm_sha=$(tr -d '\r\n' <<<"$vm_sha")
-git -C "$clone_repo" remote | grep -qx sandbox-check-e2e-c || fail "sbx adds no remote sandbox-check-e2e-c to the repo"
+grep -qx sandbox-check-e2e-c <<<"$(git -C "$clone_repo" remote)" || fail "sbx adds no remote sandbox-check-e2e-c to the repo"
 pass "check-e2e-c: sbx added the remote sandbox-check-e2e-c to the repo on the Mac"
 rc=0
 out=$("$sbx_task" rm --yes check-e2e-c 2>&1) || rc=$?
 [ "$rc" -eq 0 ] || fail "rm in clone mode after a commit (exit $rc: $out)"
 [ "$(git -C "$clone_repo" rev-parse refs/sandboxes/check-e2e-c/main 2>/dev/null)" = "$vm_sha" ] ||
   fail "refs/sandboxes/check-e2e-c/main is not the commit $vm_sha of the VM"
-! in_clone sbx ls | awk '{print $1}' | grep -qx check-e2e-c || fail "check-e2e-c is gone"
+! grep -qx check-e2e-c <<<"$(in_clone sbx ls | awk '{print $1}')" || fail "check-e2e-c is gone"
 pass "rm in clone mode saved the VM commit in refs/sandboxes/check-e2e-c/main, no --force"
 if grep -q '^removed the remote sandbox-check-e2e-c' <<<"$out"; then
   echo "NOTE sbx env rm left the remote sandbox-check-e2e-c; sbx-task removed it"
 else
   echo "NOTE sbx env rm removed the remote sandbox-check-e2e-c itself"
 fi
-! git -C "$clone_repo" remote | grep -qx sandbox-check-e2e-c || fail "the remote sandbox-check-e2e-c is still in the repo"
+! grep -qx sandbox-check-e2e-c <<<"$(git -C "$clone_repo" remote)" || fail "the remote sandbox-check-e2e-c is still in the repo"
 pass "the remote sandbox-check-e2e-c is gone from the repo after rm"
 
 "$sbx_task" new --yes check-hello-clone check-e2e-d >"$tmp/check-e2e-d.log" 2>&1 || {
@@ -157,7 +157,7 @@ out=$("$sbx_task" rm --yes check-e2e-d 2>&1) || rc=$?
 if [ "$rc" -ne 1 ] || ! grep -q 'dirty tree' <<<"$out"; then
   fail "rm in clone mode refuses a dirty tree (exit $rc: $out)"
 fi
-git -C "$clone_repo" remote | grep -qx sandbox-check-e2e-d || fail "a refused rm removed the remote sandbox-check-e2e-d"
+grep -qx sandbox-check-e2e-d <<<"$(git -C "$clone_repo" remote)" || fail "a refused rm removed the remote sandbox-check-e2e-d"
 pass "rm in clone mode refuses a dirty tree: $out"
 "$sbx_task" rm --force --yes check-e2e-d >/dev/null || fail "rm --force check-e2e-d"
 pass "rm --force check-e2e-d"

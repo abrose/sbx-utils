@@ -105,7 +105,7 @@ removed() {
   # in cmd_rm of bin/sbx-task the unpushed-work check runs before 'sbx env rm', so refuses() may capture.)
   "$sbx_task" rm "$t" || fail "rm $t after the push"
   ls_out=$(in_project sbx ls) || fail "cannot list the sandboxes (sbx ls failed)"
-  ! awk '{print $1}' <<<"$ls_out" | grep -qx "$t" || fail "$t is gone"
+  ! grep -qx "$t" <<<"$(awk '{print $1}' <<<"$ls_out")" || fail "$t is gone"
   [ -n "$(git -C "$hub" for-each-ref "refs/sandboxes/$t/")" ] || fail "the hub has no refs/sandboxes/$t/"
   pass "rm $t after the push, $t is gone, the hub holds refs/sandboxes/$t/"
 }
@@ -174,7 +174,7 @@ new_task "$task_b" --repos "$a,$b"
 pass "sbx-task new --repos $a,$b $task_b ($((SECONDS - t0))s)"
 vm "$task_b" "test -d $a/.git && test -d $b/.git" >/dev/null || fail "$task_b holds a clone of $a and of $b"
 pass "$task_b holds a clone of $a and of $b"
-"$sbx_task" ls | grep -q "^$task_b $project $task_b [0-9]* $a,$b\$" || fail "ls shows the set of $task_b"
+grep -q "^$task_b $project $task_b [0-9]* $a,$b\$" <<<"$("$sbx_task" ls)" || fail "ls shows the set of $task_b"
 pass "ls shows the set of $task_b"
 
 # A commit on the task branch of a clone: that branch has a commit that no remote branch holds.
