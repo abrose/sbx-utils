@@ -4,7 +4,7 @@
 `sbx` call in the project folder, and gives each task a block of 10 Mac ports.
 
 ```text
-sbx-task new [--yes] [--repos <repo>[,<repo>...]] [--base <ref>] <project> <task> [branch]
+sbx-task new [--yes] [--repos <repo>[,<repo>...] | --set <name>] [--base <ref>] <project> <task> [branch]
 sbx-task run <task>
 sbx-task ls
 sbx-task rm [--force] [--yes] <task>
@@ -58,8 +58,12 @@ A project with `sbx-kit-repos` ([setup](setup.md), "A project with several repos
 own clones, in the VM, in the hub folder.
 
 - **The set.** `--repos a,b` picks the repos of this task; without it the task takes `args.repos.default` of the
-  project file. `--repos ""` is an empty set. Each name must be in the map of the project file. `sbx-task ls` shows
-  the set of each task. `--repos` and `--base` are refused for a project without the kit.
+  project file. `--repos ""` is an empty set. `--set <name>` takes the repos of a named set of the project file (an
+  arg `set-<name>`; `sbx-project sets <project>` lists them); `--set` and `--repos` exclude each other. When the
+  request names a group that matches a set, use `--set`. Each name must be in the map of the project file.
+  `sbx-task ls` shows the repos of each task, and `set=<name>` for a task made from a set. The list is fixed at
+  `new`: a later change of the set does not change the task. `--repos`, `--set` and `--base` are refused for a
+  project without the kit.
 - **The base.** `--base <ref>` is the ref that a new task branch starts from. Without it: the default branch of
   origin. If the task branch already exists on origin, the task continues it and `--base` does nothing. `--base` is a
   branch: with a tag or a commit that no remote branch holds, every repo of the set has commits on no remote branch,

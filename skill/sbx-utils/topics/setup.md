@@ -231,6 +231,14 @@ commit already; you write no file into it):
    `bindings` and `secrets` lines ([kits](kits.md)). Tell the owner the steps of the GitLab path: `sbx-agent install`
    once, `sbx-agent load <key file>` once per workday, the GitLab settings checklist. `sbx-task new` checks the agent
    and prints the checklist as a reminder. Every create runs in the owner's terminal: print the `sbx-task` command.
+6. Named repo sets, when the owner names fixed groups of repos (a feature set, a review set): one arg
+   `set-<name>: {default: "<repo>,<repo>"}` per set, next to `repos`. A set name has the task-name form (`a-z`, `0-9`
+   and `-`, a letter or digit first, at most 41 characters); each repo needs a map entry. Once the project file
+   exists, add a set with the direct form, `sbx-project set <project> <name> <repo>,<repo>`, and check it with
+   `sbx-project sets <project>`; remove one with `sbx-project unset <project> <name>`. These change one line of the
+   project file and nothing else; never rewrite the project file with `yq -i` for a set (it reformats other lines).
+   Tell the owner the interactive form for later: `sbx-project set <project>` asks for the name and lists the repos
+   with numbers.
 
 Tell the owner: the task works on its own clones in the VM. The agent's commits come back to the Mac only through
 `sbx-task rm` (it fetches the hub's branches into `refs/sandboxes/<task>/`), and the agent pushes the repos from the

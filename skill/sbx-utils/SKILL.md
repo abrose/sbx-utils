@@ -56,7 +56,8 @@ it in a setup script"): topic [pushback](topics/pushback.md).
 | Check the Mac | First step of every setup; a tool or the base template is missing | [setup](topics/setup.md) |
 | Set up a project | A project gets sbx for the first time (default: a container made by `sbx-project init`); several repos get a hub | [setup](topics/setup.md) |
 | Add a layer | A project needs a new kit (a language, Docker, GitHub, a browser) | [tasks](topics/tasks.md) |
-| Parallel tasks | "Start three tasks for these tickets"; a task with its own repo set (`--repos`, `--base`) | [tasks](topics/tasks.md) |
+| Parallel tasks | "Start three tasks for these tickets"; a task with its own repo set (`--repos`, `--set`, `--base`) | [tasks](topics/tasks.md) |
+| Make a repo set | "A review set of a and b" for a hub project: `sbx-project set <project> <name> <repo>,<repo>`, `sets`, `unset` | [setup](topics/setup.md) |
 | Task care | List, attach, remove a task; `new` warns about an old base | [tasks](topics/tasks.md) |
 | Debug | Something fails in sbx, a kit, sbx-broker or `sbx-task`; a hub or repo check refuses | [debug](topics/debug.md) |
 | Update | The kit catalog has a new kit, or a project file still pins a kit | [tasks](topics/tasks.md) |

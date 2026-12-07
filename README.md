@@ -8,7 +8,7 @@ task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
 
 | Path | What it is |
 |---|---|
-| `bin/sbx-project` | The project tool: init builds the container folder of a project with several repos |
+| `bin/sbx-project` | The project tool: init builds the container folder of a project with several repos; sets, set and unset keep its named repo sets |
 | `bin/sbx-task` | The task tool: new, run, ls, rm, template |
 | `bin/sbx-report-check` | The report check: prints the project words a report still holds |
 | `bin/sbx-agent` | The SSH agent for sbx: install, uninstall, load, status, clear |
@@ -140,7 +140,7 @@ yourself when a rule blocks it.
 ## Start a task
 
 ```bash
-sbx-task new [--repos a,b] [--base <ref>] <project> <task> [branch]   # reads $SBX_PROJECTS/<project>/sbxenv.yaml, records the instance
+sbx-task new [--repos a,b | --set <name>] [--base <ref>] <project> <task> [branch]   # reads $SBX_PROJECTS/<project>/sbxenv.yaml, records the instance
 sbx-task run <task>                        # attach to the agent
 sbx-task ls
 sbx-task rm <task>                         # refuses while the workspace has unpushed work
@@ -192,8 +192,10 @@ The project file needs the args `repos` and `base` and the `env` lines `TASK`, `
 `TASK_REPOS` (skeleton: `skill/sbx-utils/templates/hub-sbxenv.yaml`).
 
 - `new --repos a,b` sets the repos of this task (default: `args.repos.default`; `""` for none). Each name needs a map
-  entry. `--base <ref>` is the ref that a new task branch starts from (default: the default branch of origin). Both
-  are refused for a project without the kit. `ls` shows the set.
+  entry. `new --set <name>` takes the repos of a named set instead (see "Named repo sets"); `--set` and `--repos`
+  exclude each other. `--base <ref>` is the ref that a new task branch starts from (default: the default branch of
+  origin). All three are refused for a project without the kit. `ls` shows the repos, and `set=<name>` for a task
+  made from a set.
 - **The hub checks**, at `new` and at `run`: the VM can read all of the hub, `.git` included, so the hub is a plain git
   repo (own top level, `.git` a folder) with no untracked or ignored file, no change not committed, no stash, no
   submodule, no `.gitleaksignore`, no user or password in a git config URL, no `extensions.worktreeConfig` and no
@@ -226,6 +228,41 @@ ignored prints a warning: gitleaks misses a plain `DB_PASSWORD=...`.
 
 `new` refuses a project file whose `workspace` (a string, or `workspace.path`) is the project folder, below it or above
 it; keep repos outside the project folder.
+
+### Named repo sets
+
+A hub project with many repos often needs one of a few fixed sets: a feature set, a review set, one repo alone. A
+named set is an arg of the project file, next to `repos`:
+
+```yaml
+args:
+  repos: {default: "alpha"}
+  set-review: {default: "alpha,beta"}
+```
+
+```bash
+sbx-project sets <project>                           # the default list and each set
+sbx-project set <project>                            # asks: the name, then the repos by number, then Write it? [y/N]
+sbx-project set <project> <name> <repo>[,<repo>...]  # the same without a question (scripts, the agent skill)
+sbx-project unset <project>                          # asks: the set by number, then Remove? [y/N]
+sbx-project unset <project> <name>
+sbx-task new --set <name> <project> <task> [branch]
+```
+
+- A set name has the form of a task name: `a-z`, `0-9` and `-`, a letter or digit first, 41 characters at most.
+- The interactive `set` lists the repos of the map with numbers; an existing set marks its repos with `*`, and an
+  empty answer keeps it. Answer with numbers, separated by blanks or commas; a repeated number counts once. A number
+  outside the list or a word asks again. The list is written in map order. Only `y` or `yes` writes; anything else,
+  or the end of input, exits 1 with "Nothing was changed."
+- Each repo of a set needs a map entry, as for `--repos`. `sbx-task new --set` checks the set again: a repo that left
+  the map later refuses the task.
+- **`set` and `unset` change one line** of `<projects root>/<project>/sbxenv.yaml`: they replace or delete the line
+  `  set-<name>: {default: "..."}`, or add it after the last set, or after the `repos` line. Comments and every other
+  line stay byte for byte. The edit goes to a temp file next to the project file; yq must read it as the old file
+  with only that set changed, else nothing changes. They refuse a project file that is a link, and a set in another
+  form (on more than one line, twice, or in a flow-style `args`): edit that by hand.
+- A task keeps the list it got at `new` (the record holds `REPOS` and `SET`): a later change of the set does not
+  change the task.
 
 `new` refuses a name that sbx already uses. `rm` releases the state of a task whose sandbox is gone, without a call to
 `sbx env`.
