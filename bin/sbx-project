@@ -10,10 +10,20 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 usage() {
   cat >&2 <<'EOF'
 usage: sbx-project init
+       sbx-project sets <project>
+       sbx-project set <project>
+       sbx-project set <project> <name> <repo>[,<repo>...]
+       sbx-project unset <project>
+       sbx-project unset <project> <name>
 
 init, run in an empty folder (the container), asks for a project name and repo URLs, then builds
 <container>/sbx, <container>/repos/<repo>, <container>/sbx-hub and <container>/.claude/settings.json,
 and links <projects root>/<project> to <container>/sbx.
+
+sets, set and unset work on the named repo sets of a hub project (args set-<name> of
+<projects root>/<project>/sbxenv.yaml; sbx-task new --set <name> starts a task with one).
+sets lists the default and each set. set and unset without a name ask for it, with a numbered list;
+with a name they change that set without a question. Each changes one line of the project file.
 EOF
   exit 2
 }
@@ -138,10 +148,10 @@ ask_repos() {
   done
 }
 
-# confirm: asks for the go-ahead; status 0 only for y or yes in any case. EOF is a "no".
+# confirm <prompt>: asks for the go-ahead; status 0 only for y or yes in any case. EOF is a "no".
 confirm() {
   local answer
-  printf 'Create? [y/N] ' >&2
+  printf '%s [y/N] ' "$1" >&2
   read_answer answer || {
     echo >&2
     return 1
@@ -296,7 +306,7 @@ cmd_init() {
   ask_name
   ask_repos
   summary "$container"
-  confirm || die "Nothing was created."
+  confirm "Create?" || die "Nothing was created."
   recheck
   create_layout || stopped "making the folders"
   write_settings || stopped "writing .claude/settings.json"
@@ -306,10 +316,211 @@ cmd_init() {
   report
 }
 
+# The named repo sets of a hub project: args set-<name>: {default: "<repo>,<repo>"} of its project file (F54).
+
+ref_name_re='^[a-z0-9][a-z0-9-]{0,40}$'
+
+# project_hub_file <project>: sets file to <projects root>/<project>/sbxenv.yaml and map to its repo map. Refuses a bad
+# name, a link, a missing file, a project without sbx-kit-repos and a bad map.
+project_hub_file() {
+  local rc=0
+  [[ $1 =~ $ref_name_re ]] || die "bad project name: $1"
+  file=$(projects_root)/$1/sbxenv.yaml
+  [ ! -L "$file" ] || die "$file is a link; sbx-project edits only a plain file"
+  [ -f "$file" ] || die "no project file: $file"
+  map=$(hub_map "$file") || rc=$?
+  [ "$rc" -ne 3 ] || die "$file names no sbx-kit-repos: sets are for hub projects"
+  [ "$rc" -eq 0 ] || exit 1
+  hub_check_map "$map" || exit 1
+}
+
+# in_map_order <comma list>: the names of the list in the order of the map, comma-separated.
+in_map_order() {
+  local rest=$map entry name out=""
+  while [ -n "$rest" ]; do
+    entry=${rest%%,*}
+    name=${entry%%=*}
+    case ",$1," in *",$name,"*) out+=${out:+,}$name ;; esac
+    [ "$rest" != "$entry" ] || break
+    rest=${rest#*,}
+  done
+  echo "$out"
+}
+
+# The one-line edit. Pass 1 reads the block-style args: the indent of its entries, where the entry repos and the last
+# entry set-* end (an entry runs on over deeper lines), and the lines of the entry <key>. Pass 2 writes the file with the
+# line of <key> replaced (mode set) or deleted (mode unset), or with a new line after the last set-* entry or after the
+# entry repos. Exit 3: the set exists, but not as one line "<key>: {default: ...}" (or <key> comes twice); exit 4: a new
+# set, but no entry repos in a block-style args. nl=1 keeps the final newline, nl=0 keeps its absence.
+# shellcheck disable=SC2016
+edit_awk='
+function end_entry() {
+  if (cur == "repos") repos_end = cur_end
+  if (cur ~ /^set-/) last_set = cur_end
+  if (cur == key) key_end = cur_end
+  cur = ""
+}
+function pad(n,   s) {
+  s = ""
+  while (n-- > 0) s = s " "
+  return s
+}
+function emit(s) {
+  printf "%s%s", sep, s
+  sep = "\n"
+}
+NR == FNR {
+  if ($0 ~ /^args:[[:space:]]*(#.*)?$/) { in_args = 1; indent = -1; next }
+  if (!in_args) next
+  if ($0 ~ /^[^[:space:]#]/) { end_entry(); in_args = 0; next }
+  if ($0 ~ /^[[:space:]]*(#.*)?$/) next
+  match($0, /^[[:space:]]*/)
+  if (indent < 0) indent = RLENGTH
+  if (RLENGTH > indent) { cur_end = FNR; next }
+  end_entry()
+  if (RLENGTH < indent) { in_args = 0; next }
+  k = substr($0, indent + 1)
+  sub(/:.*/, "", k)
+  cur = k
+  cur_end = FNR
+  if (k == key) {
+    key_lines++
+    if (substr($0, indent + length(key) + 2) ~ /^[[:space:]]*\{default:/) hit = FNR
+  }
+  next
+}
+FNR == 1 {
+  if (in_args) end_entry()
+  if (ex) {
+    if (key_lines != 1 || !hit || key_end != hit) { bad = 3; exit }
+    target = hit
+  } else {
+    if (key_lines) { bad = 3; exit }
+    after = last_set ? last_set : repos_end
+    if (!after) { bad = 4; exit }
+  }
+  line = pad(indent) key ": {default: \"" list "\"}"
+}
+{
+  if (FNR == target) {
+    if (mode == "set") emit(line)
+    next
+  }
+  emit($0)
+  if (FNR == after) emit(line)
+}
+END {
+  if (bad) exit bad
+  if (nl) printf "\n"
+}'
+
+edit_tmp=""
+trap '[ -z "$edit_tmp" ] || rm -f "$edit_tmp"' EXIT
+
+# read_back_ok <set|unset> <key> <list>: status 0 when yq reads $edit_tmp as $file without <key>, plus <key> with the
+# list (set) or without <key> (unset).
+read_back_ok() {
+  local old new
+  old=$(K=$2 yq -o=json -I0 'del(.args[strenv(K)])' "$file") || return 1
+  new=$(K=$2 yq -o=json -I0 'del(.args[strenv(K)])' "$edit_tmp") || return 1
+  [ "$old" = "$new" ] || return 1
+  if [ "$1" = set ]; then
+    [ "$(K=$2 yq -r '.args[strenv(K)].default' "$edit_tmp")" = "$3" ]
+  else
+    [ "$(K=$2 yq -r '.args | has(strenv(K))' "$edit_tmp")" = false ]
+  fi
+}
+
+# edit_set <set|unset> <name> [<list>]: the one-line edit of $file into a temp file next to it. Read back with yq, the
+# temp file must equal $file without the set, and hold the list (set) or no set (unset); then it replaces $file with
+# the mode of $file. Any refusal leaves $file untouched.
+edit_set() {
+  local mode=$1 name=$2 list=${3:-} key="set-$2" ex=0 nl=0 rc=0
+  case $(K=$key yq -r '.args // {} | has(strenv(K))' "$file") in
+    true) ex=1 ;;
+    false) ;;
+    *) die "cannot read project file: $file. Nothing was changed." ;;
+  esac
+  [ "$mode" = set ] || [ "$ex" -eq 1 ] || die "no set $name in $file. Nothing was changed."
+  [ -n "$(tail -c 1 "$file")" ] || nl=1
+  edit_tmp=$(mktemp "$file.XXXXXX") || die "cannot make a temp file next to $file. Nothing was changed."
+  awk -v mode="$mode" -v key="$key" -v list="$list" -v ex="$ex" -v nl="$nl" "$edit_awk" "$file" "$file" \
+    >"$edit_tmp" || rc=$?
+  case $rc in
+    0) ;;
+    3) die "the set $name in $file is not one line \"$key: {default: ...}\"; edit it by hand. Nothing was changed." ;;
+    4) die "$file has no line \"repos: ...\" in a block-style args; edit it by hand. Nothing was changed." ;;
+    *) die "cannot edit $file. Nothing was changed." ;;
+  esac
+  read_back_ok "$mode" "$key" "$list" || die "the edit of $file did not check out. Nothing was changed."
+  chmod "$(stat -f %Lp "$file")" "$edit_tmp" || die "cannot set the mode of the edit of $file. Nothing was changed."
+  mv -f "$edit_tmp" "$file" || die "cannot put the edit in place of $file. Nothing was changed."
+  edit_tmp=""
+}
+
+# write_set <name> <list>: the set gets the list (a new line, or its line replaced).
+write_set() {
+  edit_set set "$1" "$2"
+}
+
+# drop_set <name>: the line of the set goes.
+drop_set() {
+  edit_set unset "$1"
+}
+
+# set_name_check <name>: refuses a name that is not a set name.
+set_name_check() {
+  hub_set_name_ok "$1" ||
+    die "bad set name: '$1' (lower case letters, digits and '-', up to 41, not starting with '-'). Nothing was changed."
+}
+
+# cmd_sets <project>: the default list, then each set, one per line.
+cmd_sets() {
+  local sets name list
+  project_hub_file "$1"
+  sets=$(hub_sets "$file") || exit 1
+  echo "default (args.repos): $(yq -r '.args.repos.default // ""' "$file")"
+  while read -r name list; do
+    [ -z "$name" ] || echo "set $name: $list"
+  done <<<"$sets"
+}
+
+# cmd_set <project> <name> <list>: writes the set without a question; the list is written in map order.
+cmd_set() {
+  local list
+  project_hub_file "$1"
+  set_name_check "$2"
+  [ -n "$3" ] || die "a set needs at least one repo. Nothing was changed."
+  hub_check_set "$map" "$3" || die "Nothing was changed."
+  list=$(in_map_order "$3")
+  write_set "$2" "$list"
+  echo "set $2 written: $list"
+}
+
+# cmd_unset <project> <name>: removes the set without a question.
+cmd_unset() {
+  project_hub_file "$1"
+  set_name_check "$2"
+  drop_set "$2"
+  echo "set $2 removed"
+}
+
 case ${1:-} in
   init)
     [ "$#" -eq 1 ] || usage
     cmd_init
+    ;;
+  sets)
+    [ "$#" -eq 2 ] || usage
+    cmd_sets "$2"
+    ;;
+  set)
+    [ "$#" -eq 4 ] || usage
+    cmd_set "$2" "$3" "$4"
+    ;;
+  unset)
+    [ "$#" -eq 3 ] || usage
+    cmd_unset "$2" "$3"
     ;;
   *) usage ;;
 esac

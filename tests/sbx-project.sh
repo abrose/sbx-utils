@@ -430,6 +430,174 @@ test_projects_root_relative() {
   assert_eq "$(cd "$tmp" && pwd)/rel" "$(cd "$tmp" && SBX_PROJECTS=rel bash -c ". '$root/lib/paths.sh'; projects_root")"
 }
 
+# Runs sbx-project with the args in the container and the text on stdin; sets rc, keeps stdout and stderr like run_cmd.
+run_in() {
+  local input=$1
+  shift
+  rc=0
+  (cd "$container" && printf '%s' "$input" | "$bash_bin" "$cmd" "$@" >"$tmp/out" 2>"$tmp/err") || rc=$?
+}
+
+# hub_fixture: the hub project "hub" (three repos in the map, a comment on the repos line, no set) and the project
+# "demo" without sbx-kit-repos. $tmp/hub.orig is the copy that changes and cmp compare against.
+hub_fixture() {
+  hub_file=$SBX_PROJECTS/hub/sbxenv.yaml
+  mkdir -p "$SBX_PROJECTS/hub" "$SBX_PROJECTS/demo"
+  cat >"$hub_file" <<'EOF'
+# The hub project of the tests.
+schemaVersion: "1"
+agent: sbx-kit-claude
+args:
+  task: {required: true}
+  branch: {required: true}
+  base: {default: ""}
+  repos: {default: "alpha"}   # the default set
+  portBase: {required: true}
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - source: git+https://github.com/abrose/sbx-kit-repos.git
+    args:
+      map: "alpha=https://example.test/alpha.git,beta=https://example.test/beta.git,gamma=https://example.test/gamma.git"
+env:
+  TASK: ${{ env.args.task }}
+  TASK_BRANCH: ${{ env.args.branch }}
+  TASK_BASE: ${{ env.args.base }}
+  TASK_REPOS: ${{ env.args.repos }}
+workspace:
+  path: ./hub
+  clone: true
+EOF
+  printf 'schemaVersion: "1"\nagent: sbx-kit-claude\nkits:\n  - docker.io/docker/sbx-kit-claude:latest\n' \
+    >"$SBX_PROJECTS/demo/sbxenv.yaml"
+  cp "$hub_file" "$tmp/hub.orig"
+}
+
+# changes: the lines of the hub file that differ from $tmp/hub.orig, as diff marks them (< old, > new).
+changes() {
+  diff "$tmp/hub.orig" "$hub_file" | grep '^[<>]' || true
+}
+
+# unchanged: the hub file is byte for byte $tmp/hub.orig, and no temp file of an edit is left next to it.
+unchanged() {
+  cmp -s "$tmp/hub.orig" "$hub_file" || fail "the project file changed: $(changes)"
+  assert_eq "" "$(find "$SBX_PROJECTS/hub" -name 'sbxenv.yaml.*')"
+}
+
+# add_after_repos <lines>: puts the lines (awk escapes) after the repos line of the hub file; the result is the new
+# $tmp/hub.orig.
+add_after_repos() {
+  awk -v add="$1" '{ print } /^  repos:/ { print add }' "$hub_file" >"$tmp/x"
+  mv "$tmp/x" "$hub_file"
+  cp "$hub_file" "$tmp/hub.orig"
+}
+
+# refused_set <part of the refusal> <args...>: exit 1, the message on stderr, the hub file unchanged.
+refused_set() {
+  local want=$1
+  shift
+  run_cmd "$@"
+  assert_eq 1 "$rc"
+  assert_err_has "$want"
+  unchanged
+}
+
+test_sets_lists_default_and_sets() {
+  hub_fixture
+  run_cmd sets hub
+  assert_eq 0 "$rc"
+  assert_eq "default (args.repos): alpha" "$(cat "$tmp/out")"
+  run_cmd set hub beta-only beta
+  assert_eq 0 "$rc"
+  run_cmd sets hub
+  assert_eq 0 "$rc"
+  assert_eq "default (args.repos): alpha
+set beta-only: beta" "$(cat "$tmp/out")"
+}
+
+test_set_adds_one_line() {
+  hub_fixture
+  run_cmd set hub review beta,alpha
+  assert_eq 0 "$rc"
+  assert_eq "set review written: alpha,beta" "$(cat "$tmp/out")"
+  assert_eq '>   set-review: {default: "alpha,beta"}' "$(changes)"
+  assert_eq '  set-review: {default: "alpha,beta"}' "$(grep -A 1 '^  repos:' "$hub_file" | tail -n 1)"
+  run_cmd set hub one gamma
+  assert_eq 0 "$rc"
+  assert_eq '  set-one: {default: "gamma"}' "$(grep -A 1 '^  set-review:' "$hub_file" | tail -n 1)"
+}
+
+test_set_replaces_its_line() {
+  hub_fixture
+  chmod 640 "$hub_file"
+  run_cmd set hub review alpha,beta
+  assert_eq 640 "$(stat -f %Lp "$hub_file")"
+  cp "$hub_file" "$tmp/hub.orig"
+  run_cmd set hub review gamma
+  assert_eq 0 "$rc"
+  assert_eq "set review written: gamma" "$(cat "$tmp/out")"
+  assert_eq '<   set-review: {default: "alpha,beta"}
+>   set-review: {default: "gamma"}' "$(changes)"
+}
+
+test_unset_removes_its_line() {
+  hub_fixture
+  run_cmd set hub review alpha
+  cp "$hub_file" "$tmp/hub.orig"
+  run_cmd unset hub review
+  assert_eq 0 "$rc"
+  assert_eq "set review removed" "$(cat "$tmp/out")"
+  assert_eq '<   set-review: {default: "alpha"}' "$(changes)"
+  cp "$hub_file" "$tmp/hub.orig"
+  refused_set "no set nope in" unset hub nope
+  assert_err_has "Nothing was changed."
+}
+
+test_set_refusals() {
+  hub_fixture
+  refused_set "no project file:" set nope review alpha
+  refused_set "names no sbx-kit-repos" set demo review alpha
+  refused_set "no repo delta in the map" set hub review alpha,delta
+  assert_err_has "Nothing was changed."
+  refused_set "a set needs at least one repo" set hub review ""
+  assert_err_has "Nothing was changed."
+  refused_set "bad set name: 'Bad'" set hub Bad alpha
+  assert_err_has "Nothing was changed."
+  mv "$hub_file" "$tmp/real.yaml"
+  ln -s "$tmp/real.yaml" "$hub_file"
+  refused_set "is a link" set hub review alpha
+  [ -L "$hub_file" ] || fail "the link was replaced"
+}
+
+test_set_refuses_odd_forms() {
+  hub_fixture
+  add_after_repos '  set-review:\n    default: beta'
+  refused_set "edit it by hand" set hub review alpha
+  refused_set "edit it by hand" unset hub review
+  hub_fixture
+  add_after_repos '  set-review: {default: "alpha"}\n  set-review: {default: "beta"}'
+  refused_set "edit it by hand" set hub review gamma
+  refused_set "edit it by hand" unset hub review
+  hub_fixture
+  awk '/^args:/ { print "args: {task: {required: true}, branch: {required: true}, base: {default: \"\"}," \
+    " repos: {default: \"alpha\"}, portBase: {required: true}}"; skip = 1; next }
+    skip && /^  / { next } { skip = 0; print }' "$hub_file" >"$tmp/x"
+  mv "$tmp/x" "$hub_file"
+  cp "$hub_file" "$tmp/hub.orig"
+  refused_set "edit it by hand" set hub review alpha
+}
+
+test_set_file_without_final_newline() {
+  hub_fixture
+  printf '%s' "$(cat "$hub_file")" >"$tmp/x"
+  mv "$tmp/x" "$hub_file"
+  cp "$hub_file" "$tmp/hub.orig"
+  run_cmd set hub review alpha
+  assert_eq 0 "$rc"
+  assert_eq '>   set-review: {default: "alpha"}' "$(changes)"
+  assert_eq alpha "$(yq -r '.args["set-review"].default' "$hub_file")"
+  [ -n "$(tail -c 1 "$hub_file")" ] || fail "the edit added a final newline"
+}
+
 out=$(mktemp)
 passed=0
 total=0
