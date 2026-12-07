@@ -257,10 +257,11 @@ sbx-task new --set <name> <project> <task> [branch]
 - Each repo of a set needs a map entry, as for `--repos`. `sbx-task new --set` checks the set again: a repo that left
   the map later refuses the task.
 - **`set` and `unset` change one line** of `<projects root>/<project>/sbxenv.yaml`: they replace or delete the line
-  `  set-<name>: {default: "..."}`, or add it after the last set, or after the `repos` line. Comments and every other
-  line stay byte for byte. The edit goes to a temp file next to the project file; yq must read it as the old file
-  with only that set changed, else nothing changes. They refuse a project file that is a link, and a set in another
-  form (on more than one line, twice, or in a flow-style `args`): edit that by hand.
+  `  set-<name>: {default: "..."}`, or add it after the last set, or after the `repos` line. A replaced line keeps its
+  trailing comment; comments and every other line stay byte for byte. The edit goes to a temp file next to the project
+  file; yq must read it as the old file with only the list of that set changed, else nothing changes. They refuse a
+  project file that is a link, and a set in another form (on more than one line, twice, with more keys than
+  `default`, or in a flow-style `args`): edit that by hand. An empty answer for an existing set writes nothing.
 - A task keeps the list it got at `new` (the record holds `REPOS` and `SET`): a later change of the set does not
   change the task.
 

@@ -640,6 +640,27 @@ test_set_interactive_keep_refuses_stale_list() {
   assert_eq alpha "$(yq -r '.args["set-old"].default' "$hub_file")"
 }
 
+test_set_interactive_keep_writes_nothing() {
+  hub_fixture
+  add_after_repos '  set-review: {default: "beta,alpha"}   # the review pair'
+  run_in $'review\n\ny\n' set hub
+  assert_eq 0 "$rc"
+  assert_err_has "Nothing was changed."
+  unchanged
+}
+
+test_set_keeps_the_rest_of_its_line() {
+  hub_fixture
+  add_after_repos '  set-review: {default: "alpha"}   # the review pair'
+  run_cmd set hub review beta
+  assert_eq 0 "$rc"
+  assert_eq '<   set-review: {default: "alpha"}   # the review pair
+>   set-review: {default: "beta"}   # the review pair' "$(changes)"
+  hub_fixture
+  add_after_repos '  set-x: {default: "alpha", description: "kept"}'
+  refused_set "edit it by hand" set hub x beta
+}
+
 test_set_interactive_no() {
   hub_fixture
   run_in $'review\n1\nn\n' set hub

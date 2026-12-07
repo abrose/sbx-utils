@@ -349,9 +349,10 @@ in_map_order() {
 
 # The one-line edit. Pass 1 reads the block-style args: the indent of its entries, where the entry repos and the last
 # entry set-* end (an entry runs on over deeper lines), and the lines of the entry <key>. Pass 2 writes the file with the
-# line of <key> replaced (mode set) or deleted (mode unset), or with a new line after the last set-* entry or after the
-# entry repos. Exit 3: the set exists, but not as one line "<key>: {default: ...}" (or <key> comes twice); exit 4: a new
-# set, but no entry repos in a block-style args. nl=1 keeps the final newline, nl=0 keeps its absence.
+# line of <key> replaced (mode set, its trailing comment kept) or deleted (mode unset), or with a new line after the last
+# set-* entry or after the entry repos. Exit 3: the set exists, but not as one line "<key>: {default: <value>}" with only
+# a comment after it (or <key> comes twice); exit 4: a new set, but no entry repos in a block-style args. nl=1 keeps the
+# final newline, nl=0 keeps its absence.
 # shellcheck disable=SC2016
 edit_awk='
 function end_entry() {
@@ -385,7 +386,11 @@ NR == FNR {
   cur_end = FNR
   if (k == key) {
     key_lines++
-    if (substr($0, indent + length(key) + 2) ~ /^[[:space:]]*\{default:/) hit = FNR
+    rest = substr($0, indent + length(key) + 2)
+    if (rest ~ /^[[:space:]]*\{default:[[:space:]]*("[^"]*"|[^",}#[:space:]][^",}#]*)?[[:space:]]*\}([[:space:]]+#.*)?$/) {
+      hit = FNR
+      if (match(rest, /\}[[:space:]]+#.*$/)) comment = substr(rest, RSTART + 1)
+    }
   }
   next
 }
@@ -399,7 +404,7 @@ FNR == 1 {
     after = last_set ? last_set : repos_end
     if (!after) { bad = 4; exit }
   }
-  line = pad(indent) key ": {default: \"" list "\"}"
+  line = pad(indent) key ": {default: \"" list "\"}" comment
 }
 {
   if (FNR == target) {
@@ -418,13 +423,16 @@ edit_tmp=""
 trap '[ -z "$edit_tmp" ] || rm -f "$edit_tmp"' EXIT
 
 # read_back_ok <set|unset> <key> <list>: status 0 when yq reads $edit_tmp as $file without <key>, plus <key> with the
-# list (set) or without <key> (unset).
+# list and nothing else changed in it (set) or without <key> (unset).
 read_back_ok() {
   local old new
   old=$(K=$2 yq -o=json -I0 'del(.args[strenv(K)])' "$file") || return 1
   new=$(K=$2 yq -o=json -I0 'del(.args[strenv(K)])' "$edit_tmp") || return 1
   [ "$old" = "$new" ] || return 1
   if [ "$1" = set ]; then
+    old=$(K=$2 yq -o=json -I0 '.args[strenv(K)] // {} | del(.default)' "$file") || return 1
+    new=$(K=$2 yq -o=json -I0 '.args[strenv(K)] // {} | del(.default)' "$edit_tmp") || return 1
+    [ "$old" = "$new" ] || return 1
     [ "$(K=$2 yq -r '.args[strenv(K)].default' "$edit_tmp")" = "$3" ]
   else
     [ "$(K=$2 yq -r '.args | has(strenv(K))' "$edit_tmp")" = false ]
@@ -519,7 +527,7 @@ ask_set_name() {
 
 # ask_set_repos <name>: lists the repos of the map with numbers, a * on each repo of the existing set (old_list, when
 # old_exists is 1), and asks for numbers until the answer is valid; sets set_list, in map order. An empty answer keeps
-# an existing set whose list still passes hub_check_set.
+# an existing set whose list still passes hub_check_set: set_list is then that list as it is, and set_kept is 1.
 ask_set_repos() {
   local names=() nums=() sel=() rest=$map entry i n mark answer bad list
   while [ -n "$rest" ]; do
@@ -540,6 +548,7 @@ ask_set_repos() {
     if [ -z "$answer" ]; then
       if [ "$old_exists" -eq 1 ] && [ -n "$old_list" ] && hub_check_set "$map" "$old_list"; then
         set_list=$old_list
+        set_kept=1
         return 0
       fi
       echo "pick at least one repo" >&2
@@ -597,7 +606,7 @@ ask_set_to_drop() {
 
 # cmd_set_ask <project>: asks for the name and the repos, shows the set and asks for the go-ahead.
 cmd_set_ask() {
-  local project=$1 set_name set_list old_list="" old_exists=0 rc=0
+  local project=$1 set_name set_list old_list="" old_exists=0 set_kept=0 rc=0
   project_hub_file "$project"
   ask_set_name
   old_list=$(hub_set_list "$file" "$set_name") || rc=$?
@@ -610,6 +619,10 @@ cmd_set_ask() {
     *) die "Nothing was changed." ;;
   esac
   ask_set_repos "$set_name"
+  if [ "$set_kept" -eq 1 ]; then
+    echo "Set $set_name stays $old_list. Nothing was changed." >&2
+    return 0
+  fi
   echo "Set $set_name: ${set_list//,/ }" >&2
   confirm "Write it to $file?" || die "Nothing was changed."
   write_set "$set_name" "$set_list"
