@@ -598,6 +598,80 @@ test_set_file_without_final_newline() {
   [ -n "$(tail -c 1 "$hub_file")" ] || fail "the edit added a final newline"
 }
 
+test_set_interactive_new() {
+  hub_fixture
+  run_in $'review\n2 1\ny\n' set hub
+  assert_eq 0 "$rc"
+  assert_err_has "   1  alpha"
+  assert_err_has "   2  beta"
+  assert_err_has "Write it to $hub_file? [y/N]"
+  assert_eq '>   set-review: {default: "alpha,beta"}' "$(changes)"
+}
+
+test_set_interactive_reasks() {
+  hub_fixture
+  run_in $'Bad\nreview\n7\nx\n\n01,2,1\ny\n' set hub
+  assert_eq 0 "$rc"
+  assert_err_has "that is not a valid set name"
+  assert_eq 2 "$(grep -c 'answer with numbers from 1 to 3' "$tmp/err")"
+  assert_err_has "pick at least one repo"
+  assert_eq '>   set-review: {default: "alpha,beta"}' "$(changes)"
+}
+
+test_set_interactive_keeps_list() {
+  hub_fixture
+  run_cmd set hub beta-only beta
+  cp "$hub_file" "$tmp/hub.orig"
+  run_in $'beta-only\n\ny\n' set hub
+  assert_eq 0 "$rc"
+  assert_err_has "Set beta-only exists: beta. An empty answer keeps it."
+  assert_err_has "   2 *beta"
+  unchanged
+}
+
+test_set_interactive_keep_refuses_stale_list() {
+  hub_fixture
+  run_cmd set hub old gamma
+  yq -i '.kits[1].args.map = "alpha=https://example.test/alpha.git,beta=https://example.test/beta.git"' "$hub_file"
+  run_in $'old\n\n1\ny\n' set hub
+  assert_eq 0 "$rc"
+  assert_err_has "no repo gamma in the map"
+  assert_err_has "pick at least one repo"
+  assert_eq alpha "$(yq -r '.args["set-old"].default' "$hub_file")"
+}
+
+test_set_interactive_no() {
+  hub_fixture
+  run_in $'review\n1\nn\n' set hub
+  assert_eq 1 "$rc"
+  assert_err_has "Nothing was changed."
+  unchanged
+  run_in $'review\n1\n' set hub
+  assert_eq 1 "$rc"
+  assert_err_has "Nothing was changed."
+  unchanged
+}
+
+test_unset_interactive() {
+  hub_fixture
+  run_in $'1\ny\n' unset hub
+  assert_eq 1 "$rc"
+  assert_err_has "hub has no sets"
+  unchanged
+  run_cmd set hub beta-only beta
+  run_cmd set hub review alpha
+  cp "$hub_file" "$tmp/hub.orig"
+  run_in $'2\ny\n' unset hub
+  assert_eq 0 "$rc"
+  assert_err_has "   2 review: alpha"
+  assert_eq '<   set-review: {default: "alpha"}' "$(changes)"
+  cp "$hub_file" "$tmp/hub.orig"
+  run_in $'9\n1\ny\n' unset hub
+  assert_eq 0 "$rc"
+  assert_err_has "answer with a number from 1 to 1"
+  assert_eq '<   set-beta-only: {default: "beta"}' "$(changes)"
+}
+
 out=$(mktemp)
 passed=0
 total=0
