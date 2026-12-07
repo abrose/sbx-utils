@@ -176,7 +176,7 @@ has_sandbox() {
 # refused too: its token is bound with a host command (sbx secret set github --command), and the owner approves that.
 yes_keys=' schemaVersion agent args kits workspace env ports sandboxOptions '
 guard_yes() {
-  local keys k strs
+  local keys k strs tags tag
   keys=$(yq -r 'keys | .[]' "$1") || die "cannot read project file: $1"
   for k in $keys; do
     case $yes_keys in
@@ -185,6 +185,14 @@ guard_yes() {
         "so sbx asks the owner" ;;
     esac
   done
+  # The grep below sees only plain strings. A key or value with another tag (!!binary, a custom !tag) can hide a kit
+  # name from it, if sbx decodes that tag. An alias has no tag; its anchor gets its own check.
+  tags=$(yq -r '... | tag' "$1") || die "cannot read project file: $1"
+  tag=$(awk '!/^(!!(str|int|float|bool|null|map|seq|merge|timestamp))?$/ {print; exit}' <<<"$tags")
+  if [ -n "$tag" ]; then
+    die "$1 has a value with the YAML tag '$tag', which can hide a kit name: run sbx-task without --yes in a terminal," \
+      "so sbx asks the owner"
+  fi
   # All strings first, then grep: in a pipe, grep -q exits at the first match, and the SIGPIPE of yq would make the
   # pipe fail under pipefail (SC2337), so the guard would pass.
   strs=$(yq -r '.. | select(tag == "!!str")' "$1") || die "cannot read project file: $1"

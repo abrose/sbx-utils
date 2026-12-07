@@ -1296,6 +1296,43 @@ test_new_yes_refuses_escaped_github_kit_before_much_output() {
   assert_log_lacks "^env create"
 }
 
+# A kit source as !!binary: yq gives the guard no string to grep, and the file holds only base64.
+test_new_yes_refuses_binary_tagged_github_kit() {
+  local rc=0 err b64
+  b64=$(printf 'git+https://github.com/abrose/sbx-kit-github.git' | base64)
+  host_project "kits:
+  - source: !!binary $b64"
+  ! grep -qF sbx-kit-github "$SBX_PROJECTS/host/sbxenv.yaml" || fail "the fixture names the kit literally"
+  err=$("$sbx_task" new --yes host t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"has a value with the YAML tag '!!binary'"*) ;; *) fail "stderr: $err" ;; esac
+  no_state
+  assert_log_lacks "^env create"
+}
+
+# A custom tag means a decoder the guard does not know, on a key as on a value: refused, whatever kit it names.
+test_new_yes_refuses_custom_tagged_key() {
+  local rc=0 err
+  host_project $'kits:\n  - !kit source: git+https://github.com/abrose/sbx-kit-node.git'
+  err=$("$sbx_task" new --yes host t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"has a value with the YAML tag '!kit'"*) ;; *) fail "stderr: $err" ;; esac
+  no_state
+  assert_log_lacks "^env create"
+}
+
+# Plain YAML that yq tags !!merge or !!timestamp, or gives no tag (an alias), passes the guard.
+test_new_yes_accepts_anchors_merge_keys_and_dates() {
+  host_project 'kits:
+  - &node git+https://github.com/abrose/sbx-kit-node.git
+  - *node
+sandboxOptions:
+  <<: {cpus: 2}
+  built: 2026-12-07'
+  "$sbx_task" new --yes host t1
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/host/sbxenv.yaml"
+}
+
 test_new_yes_refuses_gitlab_kit() {
   local rc=0 err
   host_project $'kits:\n  - git+https://github.com/abrose/sbx-kit-gitlab.git#ref=abc'

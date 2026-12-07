@@ -157,7 +157,8 @@ instance. Each task gets a block of 10 Mac ports from 30000 up; a project file m
 
 `--yes` passes `--force` to `sbx env`. `sbx-task` refuses it when the project file or the template overlay has
 `secrets`, `lifecycle` or any key it does not know, or names `sbx-kit-github` (whose token is bound with a host
-command): run those without `--yes` in a terminal, so sbx asks the owner before it runs a host command. sbx asks for
+command), or has a key or value with a YAML tag that can hide a kit name (`!!binary`, a custom `!tag`): run those
+without `--yes` in a terminal, so sbx asks the owner before it runs a host command. sbx asks for
 confirmation before the first create with a workspace and before `rm` too, and refuses without a terminal, so every
 `sbx-task` command but `ls` belongs in a terminal.
 
