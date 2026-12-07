@@ -761,6 +761,49 @@ test_generic_words_from_tracked_files_only() {
   assert_eq 0 "$rc"
 }
 
+# An ISO date is no project word: the Date field of every report, and a date in a comment of the project file.
+test_iso_dates_pass() {
+  printf '%s\n' '# in the sandbox, 2026-12-07' 'agent: sbx-kit-claude' 'workspace: ../acme-repo' \
+    >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check '- **Date:** 2026-12-07, then 2026-12-08,2026-12-07.'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+# A date next to a project word hides only the date: zorbflux stays a hit.
+test_date_next_to_project_word_still_flagged() {
+  run_check 'The zorbflux-2026-12-07 build fails.'
+  assert_eq 1 "$rc"
+  assert_eq zorbflux "$out"
+}
+
+# Locale settings are public: the env names LANG, LANGUAGE and LC_*, and the locale names C.UTF-8, POSIX and
+# <ll>_<CC>.UTF-8.
+test_locale_env_passes() {
+  printf '%s\n' 'agent: sbx-kit-claude' 'workspace: ../acme-repo' 'env:' '  LANG: C.UTF-8' '  LANGUAGE: en_US:en' \
+    '  LC_ALL: POSIX' '  LC_CTYPE: de_DE.UTF-8' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'LANG=C.UTF-8, LANGUAGE, LC_ALL=POSIX, LC_CTYPE=de_DE.UTF-8, C.UTF8, en_US.utf8'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+# The report template is fixed text that every report copies: its words pass also from a copy of sbx-utils without
+# .git, where no tracked file gives generic words. No workspace: the strong parts of the fixture repo (repo, example)
+# are in the template text and would be true hits.
+test_report_template_words_pass_without_git() {
+  local tpl=$root/skill/sbx-utils/templates/report.md
+  mkdir -p "$tmp/copy"
+  cp -R "$root/bin" "$root/lib" "$root/skill" "$tmp/copy/"
+  check=$tmp/copy/bin/sbx-report-check
+  {
+    sed 's/^/# /' "$tpl"
+    printf '%s\n' 'agent: sbx-kit-claude'
+  } >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check "$(cat "$tpl")"
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
 # make_container: the layout of sbx-project init: <container>/sbx (the project folder, linked in the projects root as
 # crm-proj), <container>/sbx-hub (the workspace) and <container>/repos/billing-api (a Mac clone with a remote).
 make_container() {

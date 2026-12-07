@@ -56,7 +56,8 @@ must name (the layer of a missing kit) passes only when it is on that list; ever
 folder (its name, the project file, `.sbx-instance`, the notes at its top level and the files below `setup/`), the
 task and branch names in the task records of the project, the namespace files, and the repos of the workspace (with a
 folder that holds several repos, each repo one or two folders below it). Most of these are weak words: a word that is
-also a dictionary or public word passes (an instance named `check`, the `feature` of a branch `feature/ab-1`). It
+also a dictionary or public word passes (an instance named `check`, the `feature` of a branch `feature/ab-1`). Dates,
+locale settings (`LANG=C.UTF-8`, `LC_ALL=POSIX`) and the words of the report template always pass. It
 does not see what the debug checks put into a report most often:
 
 - hosts and URLs that show up only in command output and logs: `sbx policy log`, the create and hook output,

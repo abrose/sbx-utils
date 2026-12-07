@@ -58,3 +58,23 @@ django
 flask
 rails
 laravel
+# locale settings: the env names and the fixed locale names (sbx-report-check passes c.utf-8, <ll>_<CC>.utf-8 and
+# <ll>_<CC> by their form)
+lang
+lc_all
+lc_address
+lc_collate
+lc_ctype
+ctype
+lc_identification
+lc_measurement
+lc_messages
+lc_monetary
+lc_name
+lc_numeric
+lc_paper
+lc_telephone
+lc_time
+posix
+utf-8
+utf8

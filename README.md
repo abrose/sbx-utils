@@ -15,7 +15,7 @@ task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
 | `lib/unpushed.sh` | Check for unpushed work, used by `sbx-task rm` |
 | `lib/hub.sh` | The hub checks (`hub_check`, the repo map and set) and the scan of a one-repo clone-mode project (`repo_scan`) |
 | `lib/paths.sh` | Path helpers: `stack_state`, `projects_root`, `agent_socket`, `agent_key_record`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
-| `lib/public-words.txt` | Public technology names that `sbx-report-check` lets pass as parts of project words |
+| `lib/public-words.txt` | Public technology names and locale settings that `sbx-report-check` lets pass as parts of project words |
 | `install.sh` | The installer: checks the prerequisites, links the tools |
 | `.claude-plugin/` | The Claude Code marketplace and plugin manifests that install the skill |
 | `skill/sbx-utils/` | The agent skill (see "The skill") |
@@ -341,9 +341,14 @@ prints a line of the report.
 - Weak words come from the project folder: all files at its top level (`sbxenv.yaml`, `.sbx-instance` with the
   instance name, notes) and below `setup/`, but not the reports (`report-*.md`); the task and branch names of the
   project's task records in `$SBX_STACK_STATE/tasks/`; the namespace files; the folders between a shared-mode
-  workspace and its repos. They are skipped when they are generic: a word of `/usr/share/dict/words`, or of a file
-  that git tracks in this clone in `skill/`, `examples/` or this README. So an instance named `check` or the `feature`
-  of a branch `feature/ab-1` passes, and a word that is only in a project file there by mistake stays a project word.
+  workspace and its repos. They are skipped when they are generic: a word of `/usr/share/dict/words`, of the report
+  template `skill/sbx-utils/templates/report.md`, or of a file that git tracks in this clone in `skill/`, `examples/`
+  or this README. So an instance named `check` or the `feature` of a branch `feature/ab-1` passes, and a word that is
+  only in a project file there by mistake stays a project word. Comments of the project file count: `# ledger app`
+  names the project.
+- An ISO date (`2026-12-07`) and a locale name (`C.UTF-8`, `de_DE.UTF-8`, and as a weak word `en_US`) are no project
+  words, in the report or in any source. The locale env names (`LANG`, `LC_ALL`, the other `LC_*`) and `POSIX` are on
+  `lib/public-words.txt`.
 - A link in the project folder is read like the file it leads to. A link that leads to no file (dangling, or to a
   folder), an unreadable file or folder there, or a `.sbx-broker` whose namespace file is missing stops the check with
   exit 2.
