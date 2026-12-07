@@ -16,7 +16,7 @@ name_re='^[a-z0-9][a-z0-9-]{0,40}$'
 
 usage() {
   cat >&2 <<'EOF'
-usage: sbx-task new [--yes] [--repos <repo>[,<repo>...]] [--base <ref>] <project> <task> [branch]
+usage: sbx-task new [--yes] [--repos <repo>[,<repo>...] | --set <name>] [--base <ref>] <project> <task> [branch]
        sbx-task run <task>
        sbx-task ls
        sbx-task rm [--force] [--yes] <task>
@@ -24,6 +24,7 @@ usage: sbx-task new [--yes] [--repos <repo>[,<repo>...]] [--base <ref>] <project
 
 --yes    pass --force to sbx env: only for project files without secrets, host commands or sbx-kit-github
 --repos  hub projects: the repos of the task (default: args.repos.default of the project file; "" for none)
+--set    hub projects: the repos of the set <name> (an arg set-<name> of the project file; sbx-project set)
 --base   hub projects: the ref that a new task branch starts from (default: the default branch of origin)
 --force  rm without the unpushed-work check
 
@@ -71,6 +72,7 @@ load() {
   REPO=
   REPOS=
   BASE=
+  SET=
   # shellcheck disable=SC1090
   . "$tasks/$1.env"
   task=$1
@@ -316,19 +318,27 @@ repos_not_ready() {
 }
 
 cmd_new() {
-  local yes=0 project branch file sbx_force=() repos="" repos_given=0 base="" base_given=0 ws=""
+  local yes=0 project branch file sbx_force=() repos="" repos_given=0 base="" base_given=0 ws="" set_name="" set_given=0
+  local rc names
   while [ $# -gt 0 ]; do
     case $1 in
       --yes) yes=1 ;;
-      --repos | --base)
+      --repos | --base | --set)
         [ $# -ge 2 ] || usage
-        if [ "$1" = --repos ]; then
-          repos=$2
-          repos_given=1
-        else
-          base=$2
-          base_given=1
-        fi
+        case $1 in
+          --repos)
+            repos=$2
+            repos_given=1
+            ;;
+          --base)
+            base=$2
+            base_given=1
+            ;;
+          *)
+            set_name=$2
+            set_given=1
+            ;;
+        esac
         shift
         ;;
       -*) usage ;;
@@ -337,6 +347,9 @@ cmd_new() {
     shift
   done
   [ $# -ge 2 ] && [ $# -le 3 ] || usage
+  [ "$set_given" -eq 0 ] || [ "$repos_given" -eq 0 ] || die "--set and --repos exclude each other"
+  [ "$set_given" -eq 0 ] || hub_set_name_ok "$set_name" ||
+    die "bad set name: '$set_name' (lower case letters, digits and '-', up to 41, not starting with '-')"
   project=$1
   task=$2
   branch=${3:-$2}
@@ -363,8 +376,21 @@ cmd_new() {
   if [ "$hub" -eq 0 ]; then
     [ "$repos_given" -eq 0 ] && [ "$base_given" -eq 0 ] ||
       die "--repos and --base are for hub projects, and $file names no sbx-kit-repos"
+    [ "$set_given" -eq 0 ] || die "--set is for hub projects, and $file names no sbx-kit-repos"
     [ "$ws_mode" != clone ] || [ -z "$workspace" ] || repo_scan "$workspace" || exit 1
   else
+    if [ "$set_given" -eq 1 ]; then
+      rc=0
+      repos=$(hub_set_list "$file" "$set_name") || rc=$?
+      if [ "$rc" -eq 3 ]; then
+        names=$(hub_sets "$file") || exit 1
+        names=$(cut -d ' ' -f 1 <<<"$names" | paste -sd ' ' -)
+        [ -z "$names" ] || die "no set $set_name in the project file; its sets: $names"
+        die "no set $set_name in the project file; it has no sets (sbx-project set $project)"
+      fi
+      [ "$rc" -eq 0 ] || exit 1
+      repos_given=1
+    fi
     [ "$repos_given" -eq 1 ] || repos=$(yq -r '.args.repos.default // ""' "$file")
     [ "$base_given" -eq 1 ] || base=$(yq -r '.args.base.default // ""' "$file")
     REPOS=$repos
@@ -391,8 +417,8 @@ cmd_new() {
   [ "$yes" -eq 0 ] || [ -z "$OVERLAY" ] || guard_yes "$OVERLAY"
   # rm uses the recorded mode and repo, not the project file of that time: a file changed to clone: true later must not
   # make rm fetch from a repo whose config the VM of a shared task could write.
-  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\nMODE=%q\nREPO=%q\nREPOS=%q\nBASE=%q\n' \
-    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" "$ws_mode" "$workspace" "$REPOS" "$BASE" \
+  printf 'PROJECT=%q\nBRANCH=%q\nPORT_BASE=%q\nOVERLAY=%q\nINSTANCE=%q\nMODE=%q\nREPO=%q\nREPOS=%q\nBASE=%q\nSET=%q\n' \
+    "$PROJECT" "$BRANCH" "$PORT_BASE" "$OVERLAY" "$instance" "$ws_mode" "$workspace" "$REPOS" "$BASE" "$set_name" \
     >"$tasks/$task.env"
   env_args
   [ "$yes" -eq 0 ] || sbx_force=(--force)
@@ -443,9 +469,10 @@ cmd_ls() {
     [ -e "$f" ] || continue
     (
       REPOS=
+      SET=
       # shellcheck disable=SC1090
       . "$f"
-      echo "$(basename "$f" .env) $PROJECT $BRANCH $PORT_BASE${REPOS:+ $REPOS}"
+      echo "$(basename "$f" .env) $PROJECT $BRANCH $PORT_BASE${REPOS:+ $REPOS}${SET:+ set=$SET}"
     )
   done
 }

@@ -1537,6 +1537,28 @@ test_ls_shows_repos() {
 t2 demo t2 30010" "$("$sbx_task" ls)"
 }
 
+test_hub_new_set_passes_list() {
+  export STUB_EXEC_OUT=ok
+  yq -i '.args["set-both"] = {"default": "beta,alpha"}' "$hub_file"
+  "$sbx_task" new --yes --set both hub t1
+  assert_log_has "env create $(targs t1) --env-arg repos=beta,alpha --env-arg base= --force $hub_file"
+  assert_eq "beta,alpha|" "$(record_of t1)"
+  # shellcheck disable=SC1091
+  assert_eq "both" "$(. "$SBX_STACK_STATE/tasks/t1.env" && echo "$SET")"
+  assert_eq "t1 hub t1 30000 beta,alpha set=both" "$("$sbx_task" ls)"
+}
+
+test_hub_new_set_refusals() {
+  yq -i '.args["set-one"] = {"default": "alpha"} | .args["set-bad"] = {"default": "alpha,gamma"}' "$hub_file"
+  refused_new "no set review in the project file; its sets: one bad" --yes --set review hub t1
+  refused_new "--set and --repos exclude each other" --yes --set one --repos alpha hub t1
+  refused_new "bad set name: 'Review'" --yes --set Review hub t1
+  refused_new "no repo gamma in the map" --yes --set bad hub t1
+  refused_new "--set is for hub projects" --yes --set one demo t1
+  yq -i 'del(.args["set-one"]) | del(.args["set-bad"])' "$hub_file"
+  refused_new "no set one in the project file; it has no sets (sbx-project set hub)" --yes --set one hub t1
+}
+
 test_old_record_without_repos() {
   local rec=$SBX_STACK_STATE/tasks/t1.env
   "$sbx_task" new --yes demo t1

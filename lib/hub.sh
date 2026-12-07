@@ -147,6 +147,48 @@ hub_check_set() {
   return "$rc"
 }
 
+# hub_set_name_ok <name>: the name of a named repo set (the task-name form), so that set-<name> is a valid arg (F54).
+hub_set_name_ok() {
+  [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]]
+}
+
+# hub_sets <project file>: one line "<name> <list>" per arg set-<name> whose default is a string, in file order.
+# An arg whose name is not a set name, or whose default is not a string, is left out.
+hub_sets() {
+  local out name list
+  out=$(yq -r '.args // {} | to_entries | .[] | select(.key | test("^set-")) | select(.value | tag == "!!map") |
+    select(.value.default | tag == "!!str") | (.key | sub("^set-"; "")) + " " + .value.default' "$1") || {
+    echo "cannot read project file: $1" >&2
+    return 1
+  }
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    list=${name#* }
+    name=${name%% *}
+    ! hub_set_name_ok "$name" || printf '%s %s\n' "$name" "$list"
+  done <<<"$out"
+}
+
+# hub_set_list <project file> <name>: prints the list of the set <name>. Returns 3 when the project file has no arg
+# set-<name>, 1 when that arg is not {default: "<list>"}.
+hub_set_list() {
+  local state
+  state=$(K="set-$2" yq -r '.args // {} | (has(strenv(K)) | not) as $m | .[strenv(K)] as $s |
+    if $m then "missing" elif ($s | tag) == "!!map" and ($s.default | tag) == "!!str" then "ok" else "bad" end' \
+    "$1") || {
+    echo "cannot read project file: $1" >&2
+    return 1
+  }
+  case $state in
+    missing) return 3 ;;
+    ok) K="set-$2" yq -r '.args[strenv(K)].default' "$1" ;;
+    *)
+      echo "the set $2 of $1 is not a plain string; write set-$2: {default: \"<repo>,<repo>\"}" >&2
+      return 1
+      ;;
+  esac
+}
+
 # hub_list <text>: prints the lines of the text indented, at most 10, then how many more there are.
 hub_list() {
   head -n 10 <<<"$1" | sed 's/^/  /' >&2
