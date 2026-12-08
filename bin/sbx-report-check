@@ -135,9 +135,26 @@ add_workspace() {
   done < <(sort "$work/repos")
 }
 
-# add_remotes <repo>: the words of the git remotes of the repo.
+# clone_tasks <repo>: prints the task of each remote sandbox-<task> whose URL is exactly /sandbox/<task> (lower case).
+# sbx adds that remote in clone mode; its words are the fixed sbx word sandbox and the task name, so it names no
+# project by itself.
+clone_tasks() {
+  {
+    git config --file "$1/.git/config" --includes -z --get-regexp '^remote\.sandbox-.*\.url$' 2>/dev/null || true
+    git -C "$1" config --includes -z --get-regexp '^remote\.sandbox-.*\.url$' 2>/dev/null || true
+  } | tr '\0' '\001' | awk '
+    BEGIN { RS = "\001" }
+    { i = index($0, "\n"); k = substr($0, 1, i - 1); v = substr($0, i + 1)
+      t = substr(k, 16, length(k) - 19)
+      if (t != "" && v == "/sandbox/" t) print tolower(t) }' | sort -u
+}
+
+# add_remotes <repo>: the words of the git remotes of the repo. The URL of a clone remote of sbx is left out, and its
+# task name is a weak word, as in the task records.
 add_remotes() {
-  local repo=$1 urls
+  local repo=$1 urls tasks
+  tasks=$(clone_tasks "$repo")
+  add_weak "$tasks"
   # Only URL values count (not "origin", "fetch", "https"): drop the scheme, the user "git@" and a public forge host
   # (github.com, gitlab.com, bitbucket.org, with www. or ssh. and a port), whose name every report may hold; other
   # hosts, ports, other users and the path (the owner or group and the repo) stay. The union of the raw values (url,
@@ -148,7 +165,9 @@ add_remotes() {
     cfg_values "$repo" '^url\..*\.(insteadof|pushinsteadof)$' 1
     git -C "$repo" remote -v 2>/dev/null | sed -E 's/^[^[:space:]]+[[:space:]]+//; s/ \((fetch|push)\)$//' || true
   } | tr '[:upper:]' '[:lower:]' | sed -E 's#^[a-z][a-z0-9+.-]*://##; s#^git@##; s#\.git/?$##' |
-    sed -E 's#(^|@)((www|ssh)\.)?(github\.com|gitlab\.com|bitbucket\.org)(:[0-9]+)?([:/]|$)#\1\6#' | sort -u)
+    sed -E 's#(^|@)((www|ssh)\.)?(github\.com|gitlab\.com|bitbucket\.org)(:[0-9]+)?([:/]|$)#\1\6#' |
+    TASKS=$tasks awk 'BEGIN { n = split(ENVIRON["TASKS"], t, "\n"); for (i = 1; i <= n; i++) skip["/sandbox/" t[i]] = 1 }
+      !($0 in skip)' | sort -u)
   add_strong "$urls"
 }
 
@@ -262,6 +281,9 @@ fi
 if [ -f /usr/share/dict/words ]; then
   tr '[:upper:]' '[:lower:]' </usr/share/dict/words >>"$work/generic"
 fi
+# Modern English words with their inflected forms (endpoints, timeouts), which the old dictionary lacks. A missing
+# list stops the check: without it, the words that the skill writes in the setup scripts would fail every report.
+grep -v '^#' "$root/lib/english-words.txt" >>"$work/generic" 2>/dev/null || die "cannot read $root/lib/english-words.txt"
 # Only the files that git tracks in this clone: a report or a project file saved there by mistake adds no generic
 # word. Outside a git clone there are none, and more words are checked.
 { git -C "$root" ls-files -z -- skill examples README.md 2>/dev/null | (cd "$root" && xargs -0 cat) | tokens; } \

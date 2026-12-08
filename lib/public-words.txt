@@ -58,6 +58,9 @@ django
 flask
 rails
 laravel
+# tools of the setup scripts: the BSD lock command of macOS, the gpg agent
+lockf
+gpg-agent
 # locale settings: the env names and the fixed locale names (sbx-report-check passes c.utf-8, <ll>_<CC>.utf-8 and
 # <ll>_<CC> by their form)
 lang

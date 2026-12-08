@@ -16,6 +16,7 @@ task of a project, and `sbx-agent`, which runs the SSH agent for sbx.
 | `lib/hub.sh` | The hub checks (`hub_check`, the repo map and set) and the scan of a one-repo clone-mode project (`repo_scan`) |
 | `lib/paths.sh` | Path helpers: `stack_state`, `projects_root`, `agent_socket`, `agent_key_record`, `norm_path`, `workspace_of`, `clone_of`, `overlaps` |
 | `lib/public-words.txt` | Public technology names and locale settings that `sbx-report-check` lets pass as parts of project words |
+| `lib/english-words.txt` | Modern English words with their inflected forms (from ESDB, previously SCOWL), generic words for `sbx-report-check` |
 | `install.sh` | The installer: checks the prerequisites, links the tools |
 | `.claude-plugin/` | The Claude Code marketplace and plugin manifests that install the skill |
 | `skill/sbx-utils/` | The agent skill (see "The skill") |
@@ -341,8 +342,9 @@ prints a line of the report.
 - Weak words come from the project folder: all files at its top level (`sbxenv.yaml`, `.sbx-instance` with the
   instance name, notes) and below `setup/`, but not the reports (`report-*.md`); the task and branch names of the
   project's task records in `$SBX_STACK_STATE/tasks/`; the namespace files; the folders between a shared-mode
-  workspace and its repos. They are skipped when they are generic: a word of `/usr/share/dict/words`, of the report
-  template `skill/sbx-utils/templates/report.md`, or of a file that git tracks in this clone in `skill/`, `examples/`
+  workspace and its repos. They are skipped when they are generic: a word of `/usr/share/dict/words`, of
+  `lib/english-words.txt` (modern words and inflected forms the old dictionary lacks: `endpoints`, `timeouts`; a
+  missing list stops the check with exit 2), of the report template `skill/sbx-utils/templates/report.md`, or of a file that git tracks in this clone in `skill/`, `examples/`
   or this README. So an instance named `check` or the `feature` of a branch `feature/ab-1` passes, and a word that is
   only in a project file there by mistake stays a project word. Comments of the project file count: `# ledger app`
   names the project.
@@ -362,7 +364,8 @@ prints a line of the report.
 - Of a git remote, only URLs count: `url`, `pushurl`, the bases of `insteadOf` rewrites and the effective URLs of
   `git remote -v`. Host, port, user (not `git`) and path count, not the scheme or `origin`. A public forge host
   (`github.com`, `gitlab.com`, `bitbucket.org`, also with `www.` or `ssh.`) does not count; the owner or group and the
-  repo name in its path do.
+  repo name in its path do. The remote that sbx adds in clone mode (`sandbox-<task>` with the URL `/sandbox/<task>`,
+  exactly) does not count either; its task name is a weak word, as in the task records.
 - A placeholder `<kind>` or `<kind-a>` is no project word when its kind is on a fixed list: `project`, `repo`,
   `host`, `port`, `secret`, `ns`, `task`, `branch`, `org`, `user`, `path`, `url`, `db`, `alias`, `route`, `sha`,
   `version`, `layer`, `instance`, `kit`, `n`. Any other `<...>` counts like other words: `<acme-shop>` and

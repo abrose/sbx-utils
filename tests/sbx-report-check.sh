@@ -804,6 +804,72 @@ test_report_template_words_pass_without_git() {
   assert_eq 0 "$rc"
 }
 
+# In clone mode sbx adds the remote sandbox-<task> with the URL /sandbox/<task> to the workspace repo. Its words are
+# the fixed sbx word sandbox and the task name: sandbox passes, and the task name is a weak word.
+test_clone_remote_of_sbx_passes() {
+  git -C "$tmp/work/acme-repo" remote add sandbox-lantern /sandbox/lantern
+  git -C "$tmp/work/acme-repo" remote add sandbox-Beacon /sandbox/Beacon
+  run_check 'The sandbox of the lantern task and the beacon task fail.'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+test_clone_remote_task_name_still_flagged() {
+  git -C "$tmp/work/acme-repo" remote add sandbox-zorbtask-17 /sandbox/zorbtask-17
+  flagged zorbtask-17 'The sandbox of zorbtask-17 fails.'
+}
+
+# Only that exact URL form is dropped: a remote named like the clone remote with any other URL stays strong.
+test_other_sandbox_remote_still_flagged() {
+  git -C "$tmp/work/acme-repo" remote add sandbox-lantern git@git.blarnhost.example:qx/lantern.git
+  flagged blarnhost 'It reaches blarnhost.'
+  git -C "$tmp/work/acme-repo" remote add sandbox-pylon /sandbox/other
+  flagged other 'The other sandbox fails.'
+}
+
+# Modern English words and their inflected forms are generic (lib/english-words.txt), also when the old dictionary
+# lacks them: the comments of the setup scripts that the skill writes use them.
+test_modern_english_words_pass() {
+  mkdir -p "$tmp/work/acme-shop/setup"
+  printf '# Retry the endpoints with longer timeouts, then the decryption of the strings.\n' \
+    >"$tmp/work/acme-shop/setup/run.sh"
+  run_check 'The endpoints answer after long timeouts. The decryption of the strings fails.'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+# The word list makes weak words generic only: a project name that is an English word still flags.
+test_english_project_name_still_flagged() {
+  mkdir -p "$tmp/work/timeouts"
+  cp "$tmp/work/acme-shop/sbxenv.yaml" "$tmp/work/timeouts/"
+  printf 'The timeouts build fails.\n' >"$tmp/report.md"
+  rc=0
+  out=$("$check" "$tmp/report.md" "$tmp/work/timeouts" 2>"$tmp/err") || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq timeouts "$out"
+}
+
+# Without the word list the check would flag common words in every report: it stops instead.
+test_missing_english_words_exits_2() {
+  mkdir -p "$tmp/copy"
+  cp -R "$root/bin" "$root/lib" "$root/skill" "$tmp/copy/"
+  rm "$tmp/copy/lib/english-words.txt"
+  check=$tmp/copy/bin/sbx-report-check
+  run_check 'clean text'
+  assert_eq 2 "$rc"
+  assert_eq "" "$out"
+  grep -qF english-words.txt "$tmp/err" || fail "stderr: $(cat "$tmp/err")"
+}
+
+# Tool names that the setup scripts of the skill use are public: the BSD lock command of macOS and the gpg agent.
+test_setup_tool_names_pass() {
+  mkdir -p "$tmp/work/acme-shop/setup"
+  printf '# Run the store under lockf, so gpg-agent gets one request at a time.\n' >"$tmp/work/acme-shop/setup/fetch.sh"
+  run_check 'The fetch runs under lockf, and gpg-agent fails.'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
 # make_container: the layout of sbx-project init: <container>/sbx (the project folder, linked in the projects root as
 # crm-proj), <container>/sbx-hub (the workspace) and <container>/repos/billing-api (a Mac clone with a remote).
 make_container() {
