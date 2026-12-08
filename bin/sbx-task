@@ -216,6 +216,8 @@ odd_tag() {
 # The kits sources of a file: plain entries and the source of map entries. The parentheses matter: yq binds ","
 # looser than "|".
 kit_sources_sel='(.kits // [])[] | (select(tag == "!!str"), (select(tag == "!!map") | .source | select(tag == "!!str")))'
+# A scheme (RFC 3986) or a host:port prefix at the start of a kits source.
+scheme_re='^[A-Za-z][A-Za-z0-9+.-]*:'
 
 # local_kits <file>: the kits entries that name a local folder or ZIP file, one per line: a plain entry, or the source
 # of a map entry, that starts with /, ./, ../ or ~, is . or .., has a scheme other than git+https://, https:// or
@@ -231,8 +233,13 @@ local_kits() {
       "") ;;
       / | /* | . | .. | ./* | ../* | '~'*) echo "$src" ;;
       git+https://* | https://* | oci://*) ;;
-      *://* | *.zip) echo "$src" ;;
-      *) [ ! -e "$dir/$src" ] && [ ! -L "$dir/$src" ] || echo "$src" ;;
+      *)
+        # Any other scheme, also without "//" (file:/x) and in capitals, or a host:port prefix: guard_local_kits
+        # refuses it.
+        if [[ $src =~ $scheme_re ]] || [[ $src == *.zip ]] || [ -e "$dir/$src" ] || [ -L "$dir/$src" ]; then
+          echo "$src"
+        fi
+        ;;
     esac
   done <<<"$all"
 }
@@ -246,7 +253,9 @@ local_kit_check='
   def loopback: ["localhost", "localhost.localdomain", "ip6-localhost", "host.docker.internal",
     "gateway.docker.internal"];
   def name_re: "^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)*[a-z]([a-z0-9-]*[a-z0-9])?$";
-  def bare_ok: (ascii_downcase | rtrimstr(".")) as $h | ($h | test(name_re)) and (loopback | any(. == $h) | not);
+  def local_suffixes: [".localhost", ".localdomain", ".internal", ".local"];
+  def bare_ok: (ascii_downcase | rtrimstr(".")) as $h | ($h | test(name_re)) and (loopback | any(. == $h) | not)
+    and (local_suffixes | any(. as $s | $h | endswith($s)) | not);
   def host_ok: type == "string" and (contains("*") | not) and (test(":[0-9]+$") or bare_ok);
   def entry_ok: host_ok or (type == "object" and only(["hosts", "methods", "paths"])
     and (.hosts | type == "array" and all(.[]; host_ok)));
@@ -278,8 +287,9 @@ guard_local_kits() {
   [ -n "$srcs" ] || return 0
   dir=$(norm_path "$(dirname "$file")") || die "cannot resolve the folder of $file"
   while IFS= read -r src; do
+    ! [[ $src =~ $scheme_re ]] ||
+      kit_refused "$file" "$src" "has a scheme other than git+https://, https:// or oci:// (or a host:port prefix)"
     case $src in
-      *://*) kit_refused "$file" "$src" "has a scheme other than git+https://, https:// or oci://" ;;
       *.zip) kit_refused "$file" "$src" "is a ZIP kit, which this check cannot read" ;;
       '~'*) kit_refused "$file" "$src" "starts with ~, which sbx does not expand" ;;
       # This check follows links before a "..", and sbx may resolve ".." against the path text: the two can differ.

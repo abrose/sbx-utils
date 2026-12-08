@@ -165,8 +165,9 @@ A local kit (a kits entry that starts with `/`, `./`, `../` or `~`, ends in `.zi
 project file) holds the project's own network rules, such as its sbx-broker ports (skill topic `kits`, "Project
 rules"). `--yes` passes it only when it is a folder inside the project folder, named without `..`, that holds only its
 descriptor, and the descriptor holds only runtime `allow` entries (`hosts`, `methods`, `paths`) with no wildcard host,
-and no IP address or loopback name without a port. A kits source with a control character, or with a scheme other
-than `git+https://`, `https://` or `oci://`, is refused too.
+and no IP address, loopback name or local name (`.localhost`, `.localdomain`, `.internal`, `.local`) without a port.
+A kits source with a control character, with a scheme other than `git+https://`, `https://` or `oci://` (also
+`file:` without `//`), or with a `host:port` prefix is refused too.
 
 sbx asks for
 confirmation before the first create with a workspace and before `rm` too, and refuses without a terminal, so every

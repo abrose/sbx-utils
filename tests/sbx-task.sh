@@ -407,7 +407,8 @@ test_new_yes_refuses_local_kit_that_does_more() {
 test_new_yes_refuses_local_kit_with_open_hosts() {
   local h
   for h in '"*.example.test"' localhost '{hosts: [id.example.test, "localhost"], methods: [GET]}' \
-    '{hosts: "id.example.test"}' '"LOCALHOST."' '"0.0.0.0"' '"[::1]"' '"169.254.169.254"' '"127.1"'; do
+    '{hosts: "id.example.test"}' '"LOCALHOST."' '"0.0.0.0"' '"[::1]"' '"169.254.169.254"' '"127.1"' \
+    '"api.localhost"' '"db.internal"' '"printer.local"' '"x.localdomain"' '"Host.Docker.Internal."'; do
     net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/network-policy@2\n    config:\n      runtime:\n        allow:\n          - '"$h"
     : >"$STUB_LOG"
     yes_refused "the local kit ./kits/net"
@@ -422,9 +423,13 @@ test_new_yes_refuses_kit_source_with_a_newline() {
 
 test_new_yes_refuses_kit_source_with_an_unknown_scheme() {
   net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/lifecycle@1\n    config:\n      install:\n        - command: echo hi'
-  host_project "kits:
-  - file://$SBX_PROJECTS/host/kits/net"
-  yes_refused "has a scheme other than"
+  local src
+  for src in "file://$SBX_PROJECTS/host/kits/net" "file:$SBX_PROJECTS/host/kits/net" "FILE:kits/net" \
+    "HTTPS://example.test/kit.zip" "registry.example.test:5000/kits/net"; do
+    host_project "kits:
+  - $src"
+    yes_refused "has a scheme other than"
+  done
 }
 
 test_new_yes_passes_remote_kit_sources() {
