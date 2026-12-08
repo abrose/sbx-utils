@@ -357,7 +357,7 @@ capabilities:
           - "localhost:29601"
           - hosts: [id.example.test]
             methods: [GET, HEAD]
-            paths: ["/realms/**"]'
+            paths: ["/.well-known/**"]'
 
 net_kit() {
   host_project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest\n  - source: ./kits/net'
