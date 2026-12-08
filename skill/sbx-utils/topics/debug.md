@@ -113,7 +113,7 @@ holds a value.
 | 403 `"placeholder of another namespace"` | The app holds a placeholder of another project | Fix the app config or `env:`: `sbxb_<ns>_<secret>` of this namespace |
 | 502 `"upstream unreachable"` | A tunnel or port-forward on the Mac is down, or the `upstream` is wrong | The owner starts the tunnel; a wrong `upstream`: change the namespace file |
 | Another 502 with a JSON body | The upstream answered in a way the broker cannot scrub | The rows of [the broker's answers](https://github.com/abrose/sbx-broker/blob/main/docs/troubleshooting.md#the-brokers-answers) |
-| 403 `Approval required for localhost:<port>`, no JSON body | The sbx proxy: no runtime rule for the broker port | No catalog kit carries it: a report. Never approve it by hand |
+| 403 `Approval required for localhost:<port>`, no JSON body | The sbx proxy: no runtime rule for the broker port | Add the port to the project's local kit `kits/net` with the owner (topic [kits](kits.md), "Project rules"), then create the task again. Never approve it by hand |
 | No `launchctl` line, or no process id | The launchd agent does not run | The owner runs `sbx-broker install` from a shell whose `PATH` finds the secret store CLI, and reads `serve.log` in the broker's state folder |
 | A fetch works in the owner's terminal, not in the broker | The agent has only `PATH` and the `SBX_BROKER_*` variables | The owner runs `sbx-broker install` again from a shell whose `PATH` finds the command. Other variables go into the fetch command through `env` |
 | A Postgres login ends with `FATAL` | The code and message name the cause | The table in [Postgres logins](https://github.com/abrose/sbx-broker/blob/main/docs/troubleshooting.md#postgres-logins) |

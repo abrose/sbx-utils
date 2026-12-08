@@ -341,6 +341,133 @@ test_rm_yes_refuses_host_commands() {
   assert_eq "t1 host t1 30000" "$("$sbx_task" ls)"
 }
 
+# net_kit [descriptor]: the project "host" names the local kit ./kits/net, and the kit folder holds net.yaml with this
+# descriptor (default: a network policy only, a bare loopback port and a GET, HEAD host).
+net_kit_ok='# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Net
+description: The network rules of the project
+kind: mixin
+version: "0.1.0"
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - "localhost:29601"
+          - hosts: [id.example.test]
+            methods: [GET, HEAD]
+            paths: ["/realms/**"]'
+
+net_kit() {
+  host_project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest\n  - source: ./kits/net'
+  mkdir -p "$SBX_PROJECTS/host/kits/net"
+  printf '%s\n' "${1:-$net_kit_ok}" >"$SBX_PROJECTS/host/kits/net/net.yaml"
+}
+
+# yes_refused <expected part of the message>: new --yes of the project "host" fails with that message and creates
+# nothing.
+yes_refused() {
+  local rc=0 err
+  err=$("$sbx_task" new --yes host t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"$1"*) ;; *) fail "message lacks [$1]: $err" ;; esac
+  no_state
+  assert_log_lacks "^env create"
+}
+
+test_new_yes_passes_local_network_kit() {
+  net_kit
+  "$sbx_task" new --yes host t1
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/host/sbxenv.yaml"
+}
+
+test_new_yes_passes_local_network_kit_as_plain_entry() {
+  net_kit
+  host_project $'kits:\n  - ./kits/net'
+  "$sbx_task" new --yes host t1
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/host/sbxenv.yaml"
+}
+
+test_new_yes_refuses_local_kit_that_does_more() {
+  local d
+  for d in "$net_kit_ok"$'\nargs:\n  port:\n    default: "1"' \
+    $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/lifecycle@1\n    config:\n      install:\n        - command: echo hi' \
+    $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/network-policy@2\n    config:\n      install:\n        allow: [deb.debian.org]' \
+    $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/network-policy@2\n    config:\n      runtime:\n        allow:\n          - hosts: [api.example.test]\n            credential: github' \
+    $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/network-policy@2\n    extra: 1\n    config: {}' \
+    $'schemaVersion: "3"\nkind: mixin\ncapabilities: {}' \
+    $'- not a map'; do
+    net_kit "$d"
+    : >"$STUB_LOG"
+    yes_refused "the local kit ./kits/net"
+  done
+}
+
+test_new_yes_refuses_local_kit_with_open_hosts() {
+  local h
+  for h in '"*.example.test"' localhost '{hosts: [id.example.test, "localhost"], methods: [GET]}' \
+    '{hosts: "id.example.test"}'; do
+    net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/network-policy@2\n    config:\n      runtime:\n        allow:\n          - '"$h"
+    : >"$STUB_LOG"
+    yes_refused "the local kit ./kits/net"
+  done
+}
+
+test_new_yes_refuses_bare_relative_local_kit() {
+  net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/lifecycle@1\n    config:\n      install:\n        - command: echo hi'
+  host_project $'kits:\n  - kits/net'
+  yes_refused "the local kit kits/net"
+}
+
+test_new_yes_refuses_local_kit_with_a_yaml_tag() {
+  net_kit "${net_kit_ok/'"localhost:29601"'/!!binary bG9jYWxob3N0OjI5NjAx}"
+  yes_refused "the YAML tag '!!binary'"
+}
+
+test_new_yes_refuses_local_kit_with_more_files() {
+  net_kit
+  printf 'FROM scratch\n' >"$SBX_PROJECTS/host/kits/net/kit.dockerfile"
+  yes_refused "holds more than its descriptor"
+}
+
+test_new_yes_refuses_local_kit_outside_the_project_folder() {
+  net_kit
+  mkdir -p "$tmp/shared"
+  mv "$SBX_PROJECTS/host/kits/net" "$tmp/shared/net"
+  host_project "kits:
+  - $tmp/shared/net"
+  yes_refused "is outside the project folder"
+  host_project $'kits:\n  - source: ./kits/net'
+  ln -s "$tmp/shared/net" "$SBX_PROJECTS/host/kits/net"
+  yes_refused "is outside the project folder"
+}
+
+test_new_yes_refuses_local_kit_with_dot_dot() {
+  local src
+  net_kit
+  for src in ../../shared/net ./kits/../kits/net ..; do
+    host_project "kits:
+  - source: $src"
+    yes_refused "has a .. part"
+  done
+}
+
+test_new_yes_refuses_zip_home_and_missing_local_kits() {
+  host_project $'kits:\n  - ./kits/net.zip'
+  yes_refused "a ZIP kit"
+  host_project $'kits:\n  - ~/kits/net'
+  yes_refused "starts with ~"
+  host_project $'kits:\n  - ./kits/none'
+  yes_refused "is not a folder"
+}
+
+test_new_without_yes_passes_any_local_kit() {
+  net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/lifecycle@1\n    config:\n      install:\n        - command: echo hi'
+  "$sbx_task" new host t1
+  assert_log_has "env create $(targs t1) $SBX_PROJECTS/host/sbxenv.yaml"
+}
+
 tpl_args() {
   echo "$(targs demo-tpl) --force $SBX_PROJECTS/demo/sbxenv.yaml"
 }

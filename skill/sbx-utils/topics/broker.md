@@ -44,9 +44,17 @@ The commands: [docs/cli.md](https://github.com/abrose/sbx-broker/blob/main/docs/
    `sbxb_<ns>_<secret>` (each `-` as `_`) in place of each secret. A placeholder is no secret: it may go into `env:`
    of the project file. A database URL:
    `postgres://<user>:sbxb_<ns>_<secret>@host.docker.internal:<port>/<alias>?sslmode=disable`.
-7. **The ports in the sandbox:** a route needs the runtime rule `localhost:<port>` in a kit. No catalog kit carries
-   it (topic [kits](kits.md)): list the ports for the owner and write a report ([report](report.md)). Never approve
-   the request by hand and never run `sbx policy allow`.
+7. **The ports in the sandbox:** each listen port (every HTTP route and the `postgres` listener) needs a bare runtime
+   rule `localhost:<port>` in the project's local kit `kits/net` (topic [kits](kits.md), "Project rules"). List the
+   entries for the owner and write them after the owner agrees. Never approve the request by hand and never run
+   `sbx policy allow`.
+
+### An OIDC issuer
+
+A client that checks the issuer of the discovery document (Spring Boot `JwtDecoders.fromIssuerLocation`, the .NET
+`Authority` setting) must read that document from the real issuer URL: a broker route has another URL, the check
+fails, and the service does not start. Give the provider's host a `GET`, `HEAD` rule in `kits/net`, for the public
+metadata only. A request that carries a client secret (the token endpoint) still goes through a broker route.
 
 ## What the app sees
 

@@ -6,8 +6,10 @@ holds no project fact.
 Write one for:
 
 - **A missing kit:** a layer, a rule or a capability that no kit of [kits](kits.md) has. For example a language with
-  no kit, a blocked host that no kit owns, a broker port, a secret that sbx-broker cannot carry, isolation for several
-  repos. Stop there for that layer: no install lines, no apt lines, no network rules in its place.
+  no kit, a blocked host that no kit owns, a secret that sbx-broker cannot carry, isolation for several repos. Stop
+  there for that layer: no install lines, no apt lines, no network rules in its place. A rule for a value of this
+  project only (a broker port, a public host that the app reads directly) is no missing kit: it goes into the local
+  kit `kits/net` (topic [kits](kits.md), "Project rules").
 - **A problem:** a cause in a kit, sbx-broker or `sbx-task`, found with the checks of [debug](debug.md).
 
 A cause in the project file or in the owner's setup gets a fix, not a report.

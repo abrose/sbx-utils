@@ -46,8 +46,9 @@ A request such as "three tasks for these tickets" becomes one task per item.
    With `sbx-kit-github`, the token line of each task goes before its `new` line in the same block:
    `sbx secret set github --sandbox <task-1> --command '<absolute path of a secret store command>'`.
 
-   No `--yes` when the project file or the template overlay has `secrets`, `bindings` or `lifecycle`, or names
-   `sbx-kit-github`; `sbx-task` refuses it there anyway. sbx shows its plan and asks the owner.
+   No `--yes` when the project file or the template overlay has `secrets`, `bindings` or `lifecycle`, names
+   `sbx-kit-github`, or names a local kit that does more than allow network targets (topic [kits](kits.md), "Project
+   rules"); `sbx-task` refuses it there anyway. sbx shows its plan and asks the owner.
    In isolated mode, `new` refuses a task name whose saved branches are still in the repo (see "Remove").
 5. **Ports:** `sbx-task ls` prints `<task> <project> <branch> <portBase>`. A project port `portN` is
    `portBase + N` on the Mac: `http://localhost:<portBase>` for `port0`.

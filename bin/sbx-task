@@ -188,7 +188,7 @@ guard_yes() {
   # The grep below sees only plain strings. A key or value with another tag (!!binary, a custom !tag) can hide a kit
   # name from it, if sbx decodes that tag. An alias has no tag; its anchor gets its own check.
   tags=$(yq -r '... | tag' "$1") || die "cannot read project file: $1"
-  tag=$(awk '!/^(!!(str|int|float|bool|null|map|seq|merge|timestamp))?$/ {print; exit}' <<<"$tags")
+  tag=$(odd_tag <<<"$tags")
   if [ -n "$tag" ]; then
     die "$1 has a value with the YAML tag '$tag', which can hide a kit name: run sbx-task without --yes in a terminal," \
       "so sbx asks the owner"
@@ -204,6 +204,95 @@ guard_yes() {
     die "$1 names sbx-kit-gitlab, whose token comes from a host command: run sbx-task without --yes in a terminal," \
       "so sbx asks the owner"
   fi
+  guard_local_kits "$1"
+}
+
+# odd_tag: reads the tags of a YAML file, one per line (yq '... | tag'), and prints the first one that is not a plain
+# YAML type.
+odd_tag() {
+  awk '!/^(!!(str|int|float|bool|null|map|seq|merge|timestamp))?$/ {print; exit}'
+}
+
+# local_kits <file>: the kits entries that name a local folder or ZIP file, one per line: a plain entry, or the source
+# of a map entry, that starts with /, ./, ../ or ~, is . or .., ends in .zip without a scheme, or names a path that
+# exists next to <file> (sbx may read a bare relative folder as local). sbx reads other entries as remote sources,
+# which kit.allowedSources limits.
+local_kits() {
+  local all src dir
+  # The parentheses matter: yq binds "," looser than "|".
+  all=$(yq -r '(.kits // [])[] | (select(tag == "!!str"), (select(tag == "!!map") | .source | select(tag == "!!str")))' \
+    "$1") || return 1
+  dir=$(dirname "$1")
+  while IFS= read -r src; do
+    case $src in
+      "") ;;
+      / | /* | . | .. | ./* | ../* | '~'*) echo "$src" ;;
+      *://*) ;;
+      *.zip) echo "$src" ;;
+      *) [ ! -e "$dir/$src" ] && [ ! -L "$dir/$src" ] || echo "$src" ;;
+    esac
+  done <<<"$all"
+}
+
+# A local kit passes --yes only when all it can do is allow network targets at run time: the project's own rules, such
+# as its sbx-broker ports (topic kits, "Project rules"). The jq program prints why a descriptor does more, or nothing.
+local_kit_keys='["schemaVersion", "displayName", "description", "kind", "version", "capabilities"]'
+# shellcheck disable=SC2016 # $ks and $keys are jq variables
+local_kit_check='
+  def only($ks): (keys - $ks) | length == 0;
+  def loopback: ["localhost", "127.0.0.1", "host.docker.internal", "gateway.docker.internal"];
+  def host_ok: type == "string" and (contains("*") | not)
+    and (test(":[0-9]+$") or (ascii_downcase as $h | loopback | any(. == $h) | not));
+  def entry_ok: host_ok or (type == "object" and only(["hosts", "methods", "paths"])
+    and (.hosts | type == "array" and all(.[]; host_ok)));
+  def cap_ok: type == "object" and only(["type", "config"]) and .type == "com.docker.sandbox/network-policy@2"
+    and ((.config // {}) | type == "object" and only(["runtime"]))
+    and ((.config.runtime // {}) | type == "object" and only(["allow"]))
+    and ((.config.runtime.allow // []) | type == "array" and all(.[]; entry_ok));
+  if type != "object" then "is not a map"
+  elif (only($keys) | not) then "has a key other than the descriptor fields and capabilities (no args)"
+  elif ((.capabilities // []) | type != "array" or (all(.[]; cap_ok) | not)) then
+    "has a capability other than runtime allow rules (hosts, methods, paths), or a wildcard host, or a loopback host without a port"
+  else empty end'
+
+# kit_refused <file> <kit> <reason>
+kit_refused() {
+  die "$1: the local kit $2 $3: run sbx-task without --yes in a terminal, so sbx asks the owner"
+}
+
+# guard_local_kits <file>: refuses --yes for a local kit that is not a folder inside the folder of <file> (the project
+# folder, which no task mounts: check_workspace), that holds more than its descriptor, or whose descriptor does more
+# than allow network targets at run time. Install hooks of a kit run as root in the VM, and a credential rule sends a
+# secret.
+guard_local_kits() {
+  local file=$1 dir srcs src abs rc tags tag why x items
+  srcs=$(local_kits "$file") || die "cannot read project file: $file"
+  [ -n "$srcs" ] || return 0
+  dir=$(norm_path "$(dirname "$file")") || die "cannot resolve the folder of $file"
+  while IFS= read -r src; do
+    case $src in
+      *.zip) kit_refused "$file" "$src" "is a ZIP kit, which this check cannot read" ;;
+      '~'*) kit_refused "$file" "$src" "starts with ~, which sbx does not expand" ;;
+      # This check follows links before a "..", and sbx may resolve ".." against the path text: the two can differ.
+      .. | ../* | */.. | */../*) kit_refused "$file" "$src" "has a .. part; name the folder below the project folder" ;;
+      /*) abs=$src ;;
+      *) abs=$dir/$src ;;
+    esac
+    rc=0
+    abs=$(norm_path "$abs") || rc=$?
+    [ "$rc" -eq 0 ] && [ -d "$abs" ] || kit_refused "$file" "$src" "is not a folder"
+    case $abs/ in "$dir"/*) ;; *) kit_refused "$file" "$src" "is outside the project folder $dir ($abs)" ;; esac
+    items=()
+    while IFS= read -r -d '' x; do items+=("$x"); done < <(find "$abs" -mindepth 1 -maxdepth 1 -print0)
+    [ "${#items[@]}" -eq 1 ] && [ -f "${items[0]}" ] && [ ! -L "${items[0]}" ] && [[ ${items[0]} == *.yaml ]] ||
+      kit_refused "$file" "$src" "holds more than its descriptor (one *.yaml file, no link, nothing else)"
+    tags=$(yq -r '... | tag' "${items[0]}") || kit_refused "$file" "$src" "has a descriptor that is not YAML"
+    tag=$(odd_tag <<<"$tags")
+    [ -z "$tag" ] || kit_refused "$file" "$src" "has a value with the YAML tag '$tag'"
+    why=$(yq -o=json '.' "${items[0]}" | jq -r --argjson keys "$local_kit_keys" "$local_kit_check") ||
+      kit_refused "$file" "$src" "has a descriptor that cannot be read"
+    [ -z "$why" ] || kit_refused "$file" "$src" "$why"
+  done <<<"$srcs"
 }
 
 # check_workspace <project file> <project>: refuses a workspace that is the project folder, below it or above it (the

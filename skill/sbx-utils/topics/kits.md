@@ -1,9 +1,10 @@
 # The kit catalog
 
-Last updated: 2026-12-06 (new kits `sbx-kit-java`, `sbx-kit-dotnet` and `sbx-kit-python`).
+Last updated: 2026-12-08 (the project's own local kit `kits/net`, section "Project rules").
 
-The only source of kits for a project file. A source without `#ref=` follows the default branch of the kit repo
-(section "Kit sources").
+The only source of kits for a project file, besides the project's own local kit `kits/net` for its network rules
+(section "Project rules"). A source without `#ref=` follows the default branch of the kit repo (section "Kit
+sources").
 Every project file starts with the agent kit `docker.io/docker/sbx-kit-claude:latest` (the base image decides the
 Claude Code version, not this tag). The layers follow it.
 
@@ -243,8 +244,65 @@ secrets:
 
 No kit line. The app gets `http://host.docker.internal:<port>` and placeholders `sbxb_<ns>_<secret>` (each `-` as
 `_`) in its config or in `env:` of the project file. A sandbox reaches a broker port only through a runtime rule
-`localhost:<port>` in a kit; no catalog kit carries such a rule. List the ports for the owner and write a report;
-add no rule.
+`localhost:<port>`: one bare entry per listen port in the project's local kit (next section).
+
+## Project rules: the local kit `kits/net`
+
+A rule for a value of this project only goes into a local kit in the project folder, never into a catalog kit: the
+catalog repos are public. Two cases:
+
+- **The listen ports of the project's sbx-broker namespace** (topic [broker](broker.md), step 7).
+- **A public host that the app must read directly**, with no credential: for example the discovery document and key
+  set of an OIDC provider, when the client checks the issuer (topic [broker](broker.md), "An OIDC issuer"). A host
+  that a credential goes to is no such host: it goes through a broker route.
+
+```text
+<project folder>/
+├── sbxenv.yaml
+└── kits/
+    └── net/
+        └── net.yaml        # the descriptor, the only file in the folder
+```
+
+```yaml
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  # ... the catalog kits
+  - source: ./kits/net
+```
+
+```yaml
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+displayName: Net
+description: The network rules of the project
+kind: mixin
+version: "0.1.0"
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - "localhost:<port>"        # one bare entry per broker port: all methods and raw TCP (Postgres)
+          - hosts: [<host>]
+            methods: [GET, HEAD]      # a public host that the app reads directly
+```
+
+- sbx reads `./kits/net` from the folder of the project file. `kit.allowedSources` does not limit a local folder
+  (`kit.allowLocalKits`, default `true`, does), and no task mounts the project folder, so no sandbox can change the
+  kit.
+- Write the kit only with the owner: list each entry and the reason for it, and write the file after the owner
+  agrees. The ports come from the namespace (topic [broker](broker.md)).
+- Exact values only: no `args`, no wildcard host, no `localhost` without a port, no `methods` on a broker port (the
+  Postgres port is TCP, not HTTP).
+- A port change in the namespace needs the same change here. A missing entry shows as a 403 `Approval required for
+  localhost:<port>` (topic [debug](debug.md)).
+- `sbx-task --yes` passes the kit only when it is a folder inside the project folder, named without `..`, that holds
+  only its descriptor,
+  and the descriptor holds only runtime `allow` entries (`hosts`, `methods`, `paths`): no `args`, no other
+  capability, no credential, no YAML tag, no wildcard host, no loopback host without a port. Anything more: the owner runs the command in a terminal, and sbx asks.
+- A host that every project of a stack needs (a registry, a download host) is no project rule: write a missing-kit
+  report (topic [report](report.md)).
 
 ## Kit sources
 

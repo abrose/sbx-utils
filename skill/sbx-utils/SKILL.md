@@ -17,7 +17,8 @@ sandbox. It holds no project facts: they stay in the project folder.
 2. Never read a secret value. Never run a command that reads a secret store: a fetch command, `sbx-broker refresh`,
    a reveal, `sbx secret set`, a secret store CLI.
 3. Never pass `--force` or `--yes` to `sbx env` or `sbx-task` for a project file with `secrets`, `bindings` or
-   `lifecycle`, or with `sbx-kit-github`. Never run `sbx policy allow`.
+   `lifecycle`, with `sbx-kit-github`, or with a local kit that does more than allow network targets. Never run
+   `sbx policy allow`.
 4. Never write a project file inside a folder that a sandbox can write (a workspace, a repo, a shared mount). The one
    exception: `sbx-broker init <ns>` writes `.sbx-broker` into the repo root (in a container project: the container
    root), and it holds only the namespace name. Never write anything into `repos/` of a container.

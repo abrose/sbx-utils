@@ -287,7 +287,9 @@ holds placeholders only, and the real values go through sbx-broker.
    `<projects root>/<project>`, and sbx may resolve `..` against the link and clone another folder than sbx-task
    checked. The hub files stay proposals: the owner commits them into `sbx-hub/`. Then run `sbx-instance which` in
    `sbx/`.
-2. With sbx-broker: the namespace (topic [broker](broker.md)).
+2. With sbx-broker: the namespace (topic [broker](broker.md)), then its listen ports, and any public host that the
+   app must read directly, in the local kit `kits/net` next to the project file, with the line `- source: ./kits/net`
+   in `kits:` (topic [kits](kits.md), "Project rules").
 3. Show each file in full to the owner. A project file with `secrets`, `bindings` or `lifecycle`, or with
    `sbx-kit-github`, means: every create runs without `--yes`, and sbx asks the owner.
 
