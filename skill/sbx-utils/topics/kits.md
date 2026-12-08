@@ -300,7 +300,7 @@ capabilities:
 - `sbx-task --yes` passes the kit only when it is a folder inside the project folder, named without `..`, that holds
   only its descriptor,
   and the descriptor holds only runtime `allow` entries (`hosts`, `methods`, `paths`): no `args`, no other
-  capability, no credential, no YAML tag, no wildcard host, no loopback host without a port. Anything more: the owner runs the command in a terminal, and sbx asks.
+  capability, no credential, no YAML tag, no wildcard host, no IP address or loopback name without a port. Anything more: the owner runs the command in a terminal, and sbx asks.
 - A host that every project of a stack needs (a registry, a download host) is no project rule: write a missing-kit
   report (topic [report](report.md)).
 

@@ -407,11 +407,30 @@ test_new_yes_refuses_local_kit_that_does_more() {
 test_new_yes_refuses_local_kit_with_open_hosts() {
   local h
   for h in '"*.example.test"' localhost '{hosts: [id.example.test, "localhost"], methods: [GET]}' \
-    '{hosts: "id.example.test"}'; do
+    '{hosts: "id.example.test"}' '"LOCALHOST."' '"0.0.0.0"' '"[::1]"' '"169.254.169.254"' '"127.1"'; do
     net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/network-policy@2\n    config:\n      runtime:\n        allow:\n          - '"$h"
     : >"$STUB_LOG"
     yes_refused "the local kit ./kits/net"
   done
+}
+
+test_new_yes_refuses_kit_source_with_a_newline() {
+  net_kit
+  host_project $'kits:\n  - "./kits/net\\nother"'
+  yes_refused "a control character"
+}
+
+test_new_yes_refuses_kit_source_with_an_unknown_scheme() {
+  net_kit $'schemaVersion: "3"\nkind: mixin\ncapabilities:\n  - type: com.docker.sandbox/lifecycle@1\n    config:\n      install:\n        - command: echo hi'
+  host_project "kits:
+  - file://$SBX_PROJECTS/host/kits/net"
+  yes_refused "has a scheme other than"
+}
+
+test_new_yes_passes_remote_kit_sources() {
+  host_project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest\n  - git+https://github.com/abrose/sbx-kit-node.git\n  - oci://registry.example.test/kits/net:1\n  - https://example.test/kit.zip'
+  "$sbx_task" new --yes host t1
+  assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/host/sbxenv.yaml"
 }
 
 test_new_yes_refuses_bare_relative_local_kit() {
