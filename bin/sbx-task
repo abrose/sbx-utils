@@ -332,16 +332,29 @@ check_workspace() {
 }
 
 # refuse_saved_work <repo>: a clone-mode rm saves the branches of a task under refs/sandboxes/<task>/ in the repo, and
-# the fetch of a later task of the same name would overwrite them (these refs have no reflog). So new refuses while
-# they are there.
+# the create and the fetch of a later task of the same name would overwrite them (these refs have no reflog). So new
+# refuses while they hold work. sbx itself writes these refs at each create (fact F56), so a task that did no work
+# (a template) leaves refs too. A ref whose commit is on a local branch or on a remote branch holds no work: when
+# every ref of the task is such a ref, new drops them. The remote sandbox-<task> does not count: its refs go with it.
 refuse_saved_work() {
-  local refs
+  local refs ref sha held spent=()
   [ -d "$1" ] || return 0
-  refs=$(git -C "$1" for-each-ref --format='%(refname)' "refs/sandboxes/$task/" 2>/dev/null) ||
+  refs=$(git -C "$1" for-each-ref --format='%(refname) %(objectname)' "refs/sandboxes/$task/" 2>/dev/null) ||
     die "cannot read the refs of $1 (git for-each-ref failed)"
-  [ -z "$refs" ] ||
-    die "the branches of an earlier task $task are saved in $1 under refs/sandboxes/$task/; push or delete them," \
-      "or pick another name"
+  [ -n "$refs" ] || return 0
+  while read -r ref sha; do
+    if ! held=$(git -C "$1" rev-list -n 1 "$sha" --not --exclude='sandbox-*' --remotes --branches 2>/dev/null) ||
+      [ -n "$held" ]; then
+      die "the branches of an earlier task $task are saved in $1 under refs/sandboxes/$task/; push or delete them," \
+        "or pick another name"
+    fi
+    spent+=("$ref $sha")
+  done <<<"$refs"
+  for ref in "${spent[@]}"; do
+    git -C "$1" update-ref -d "${ref% *}" "${ref#* }" ||
+      die "cannot drop ${ref% *} in $1 (git update-ref failed)"
+    echo "dropped ${ref% *} of an earlier task $task: its commit is on a branch"
+  done
 }
 
 # resolve_workspace <project file> <project>: prints the absolute, normalized workspace path (nothing when the file

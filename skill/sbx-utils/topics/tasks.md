@@ -106,7 +106,9 @@ own clones, in the VM, in the hub folder.
   `detached HEAD not on a branch`, `git status failed`. Repos below the workspace root keep the full check above.
   In a hub project the workspace root is the hub, and each cloned repo is one folder below it: the clones get the full
   check, with the push rule above.
-  `rm --force` also skips the fetch: the branches in the VM are lost.
+  `rm --force` also skips the fetch: the branches in the VM are lost. sbx itself writes `refs/sandboxes/<task>/` at
+  the create (the start state), so these refs stay after any isolated task, also after `rm --force` and after
+  `sbx-task template`.
   - **Get a branch back** after `rm`. These refs do not show in `git branch -a`;
     `git -C <repo> for-each-ref refs/sandboxes/<task>/` lists them. The owner runs, in the repo on the Mac,
     `git branch <local> refs/sandboxes/<task>/<branch>`, then pushes `<local>` from the Mac.
@@ -119,10 +121,13 @@ own clones, in the VM, in the hub folder.
   - `no branch of <task> is saved in <repo> under refs/sandboxes/<task>/; ...`: the fetch brought no branch. Find out
     why before anyone names `--force`.
   - `the branches of an earlier task <task> are saved in <repo> under refs/sandboxes/<task>/; push or delete them, or
-    pick another name` (from `new`): a removed task of that name left its branches there, and the fetch of the new
-    task would overwrite them. Get each branch back and push it, or pick another task name. Only after the owner
-    says the saved work may go, the owner deletes each ref:
+    pick another name` (from `new`): a removed task of that name left a branch there with a commit that no local
+    branch and no remote branch holds, and the new task would overwrite it. Get each branch back and push it, or
+    pick another task name. Only after the owner says the saved work may go, the owner deletes each ref:
     `git -C <repo> update-ref -d refs/sandboxes/<task>/<branch>`.
+  - `dropped refs/sandboxes/<task>/<branch> of an earlier task <task>: its commit is on a branch` (from `new`, and so
+    from `template`): every ref of the earlier task held a commit that a local or remote branch also holds, so
+    nothing was lost. No action.
 - **Other refusals of `run` and `rm`:**
   - `task <task> was created in instance <a>, but <project folder>/.sbx-instance now names <b>`: put the marker back
     as it was.

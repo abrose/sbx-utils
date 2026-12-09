@@ -1326,8 +1326,19 @@ test_new_records_mode_and_repo() {
   grep -qx 'MODE=shared' "$SBX_STACK_STATE/tasks/t2.env" || fail "no MODE=shared in the record of t2"
 }
 
-# saved_ref <task>: the repo holds a saved branch of an earlier task of this name.
+# work_commit: prints a new commit on top of HEAD that no branch holds (work of the VM).
+work_commit() {
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree "HEAD^{tree}" -p HEAD -m work
+}
+
+# saved_ref <task>: the repo holds a saved branch of an earlier task of this name, with a commit that no branch holds.
 saved_ref() {
+  git -C "$repo" update-ref "refs/sandboxes/$1/main" "$(work_commit)"
+}
+
+# spent_ref <task>: the repo holds a ref of an earlier task of this name whose commit is on main (sbx mirrors the
+# branches of a clone-mode sandbox at the create, fact F56).
+spent_ref() {
   git -C "$repo" update-ref "refs/sandboxes/$1/main" HEAD
 }
 
@@ -1357,6 +1368,60 @@ test_new_clone_refuses_saved_work() {
 delete them, or pick another name" "$err"
   assert_log_lacks "^env create"
   no_state
+}
+
+test_new_clone_drops_spent_refs() {
+  local out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  spent_ref t1
+  out=$("$sbx_task" new --yes cl t1 2>&1)
+  case $out in *"dropped refs/sandboxes/t1/main of an earlier task t1: its commit is on a branch"*) ;;
+    *) fail "output: $out" ;; esac
+  [ -z "$(git -C "$repo" for-each-ref refs/sandboxes/t1/)" ] || fail "refs/sandboxes/t1/ is still there"
+  assert_eq "t1 cl t1 30000" "$("$sbx_task" ls)"
+}
+
+test_new_clone_drops_ref_on_remote_branch() {
+  local work
+  clone_project "{path: ../../clone-repo, clone: true}"
+  work=$(work_commit)
+  git -C "$repo" update-ref refs/remotes/origin/feature "$work"
+  git -C "$repo" update-ref refs/sandboxes/t1/feature "$work"
+  "$sbx_task" new --yes cl t1 >/dev/null
+  [ -z "$(git -C "$repo" for-each-ref refs/sandboxes/t1/)" ] || fail "refs/sandboxes/t1/ is still there"
+}
+
+# The remote sandbox-<task> belongs to the VM: a remove of the remote drops its refs, so they hold no work.
+test_new_clone_refuses_ref_held_only_by_sandbox_remote() {
+  local rc=0 err work
+  clone_project "{path: ../../clone-repo, clone: true}"
+  work=$(work_commit)
+  git -C "$repo" update-ref refs/remotes/sandbox-t1/main "$work"
+  git -C "$repo" update-ref refs/sandboxes/t1/main "$work"
+  err=$("$sbx_task" new --yes cl t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  case $err in *"the branches of an earlier task t1 are saved"*) ;; *) fail "output: $err" ;; esac
+  git -C "$repo" rev-parse --verify -q refs/sandboxes/t1/main >/dev/null || fail "refs/sandboxes/t1/main is gone"
+}
+
+# One spent ref and one with work: nothing is dropped, and new refuses.
+test_new_clone_keeps_all_refs_when_one_holds_work() {
+  local rc=0
+  clone_project "{path: ../../clone-repo, clone: true}"
+  saved_ref t1
+  git -C "$repo" update-ref refs/sandboxes/t1/old HEAD
+  "$sbx_task" new --yes cl t1 >/dev/null 2>&1 || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq 2 "$(git -C "$repo" for-each-ref refs/sandboxes/t1/ | wc -l | tr -d ' ')"
+}
+
+# sbx writes refs/sandboxes/<project>-tpl/ at the create of each template run (F56): a second run must not stop.
+test_template_again_in_clone_project() {
+  local out
+  clone_project "{path: ../../clone-repo, clone: true}"
+  spent_ref cl-tpl
+  out=$("$sbx_task" template --yes cl 2>&1) || fail "template failed: $out"
+  case $out in *"saved sbx-stack-cl:latest"*) ;; *) fail "output: $out" ;; esac
 }
 
 test_new_clone_other_task_refs_ok() {

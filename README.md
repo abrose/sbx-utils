@@ -192,7 +192,10 @@ later does not make `rm` fetch from a repo whose config the VM of a shared task 
 `sbx-task` has no mode; `rm` reads it from the project file then. `clone` must be `true` or `false`; any other value
 refuses `new` (and `rm` of an older record). In isolated mode `new` refuses a task name whose branches are still saved
 under `refs/sandboxes/<task>/` in the repo: the fetch of the new task would overwrite them, and these refs have no
-reflog. Push or delete them, or pick another name.
+reflog. Push or delete them, or pick another name. sbx itself writes these refs at each create (the start state), so
+a task that did no work leaves them too, for example the task of `sbx-task template`. When the commit of every such
+ref is also on a local branch or a remote branch (not the remote `sandbox-<task>`), the refs hold no work: `new`
+drops them, says so, and goes on.
 
 ### Hub projects: several repos in one project
 
