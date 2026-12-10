@@ -5,7 +5,7 @@ Last updated: 2026-12-08 (the project's own local kit `kits/net`, section "Proje
 The only source of kits for a project file, besides the project's own local kit `kits/net` for its network rules
 (section "Project rules"). A source without `#ref=` follows the default branch of the kit repo (section "Kit
 sources").
-Every project file starts with the agent kit `docker.io/docker/sbx-kit-claude:latest` (the base image decides the
+Every project file starts with the Claude kit `docker.io/sbx/claude:latest` (the base image decides the
 Claude Code version, not this tag). The layers follow it.
 
 A layer that is not in this table has no kit: write a missing-kit report (topic [report](report.md)), and install nothing in
@@ -266,7 +266,7 @@ catalog repos are public. Two cases:
 
 ```yaml
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   # ... the catalog kits
   - source: ./kits/net
 ```

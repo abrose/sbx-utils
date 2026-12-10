@@ -42,7 +42,7 @@ folder.
 
 | The image in the message | Means | Fix |
 |---|---|---|
-| `sbx-stack-base:0` | The instance has no base image: a new instance, or a Mac with no build yet | The owner runs `bash build.sh --load` in the clone of sbx-stack-base (`bash build.sh` when the Mac has no built image yet) |
+| `sbx-stack-base:1` | The instance has no base image: a new instance, or a Mac with no build yet | The owner runs `bash build.sh --load` in the clone of sbx-stack-base (`bash build.sh` when the Mac has no built image yet) |
 | `sbx-stack-<project>:latest` | The project template is gone from the instance, and the overlay `templates/<project>.yaml` in the state folder still names it | The owner runs `sbx-task template <project>`, in their terminal for a file with `secrets`, `lifecycle` or `bindings`. It builds the template from the base |
 
 The warning `the base of project <project> changed after its template was saved` is no error: "Task care" in

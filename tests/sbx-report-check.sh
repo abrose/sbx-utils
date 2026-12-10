@@ -29,7 +29,7 @@ setup() {
   mkdir -p "$HOME/.config/sbx-broker/namespaces" "$tmp/work/acme-shop" "$tmp/work/acme-repo"
   cat >"$tmp/work/acme-shop/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 workspace: ../acme-repo
 environment: staging
 args:
@@ -132,7 +132,7 @@ test_short_name_inside_longer_word_ok() {
 
 test_common_strong_word_with_separator() {
   mv "$tmp/work/acme-repo" "$tmp/work/shop"
-  printf 'agent: sbx-kit-claude\nworkspace: ../shop\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../shop\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   rm -rf "$tmp/work/shop/.sbx-broker"
   git -C "$tmp/work/shop" remote remove origin
   run_check 'The shop-tool broke.'
@@ -142,7 +142,7 @@ test_common_strong_word_with_separator() {
 
 test_generic_part_of_name_flagged() {
   mv "$tmp/work/acme-repo" "$tmp/work/acme-orders"
-  printf 'agent: sbx-kit-claude\nworkspace: ../acme-orders\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../acme-orders\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   git -C "$tmp/work/acme-orders" remote remove origin
   rm -f "$tmp/work/acme-orders/.sbx-broker"
   run_check 'the orders job'
@@ -196,7 +196,7 @@ test_github_remote_public_names_pass() {
   local url
   # the repo folder has the repo's name: acme-repo would make the word "repo" of the template a project word
   mv "$tmp/work/acme-repo" "$tmp/work/flux-api"
-  printf 'agent: sbx-kit-claude\nworkspace: ../flux-api\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../flux-api\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   for url in git@github.com:zorbco/flux-api.git https://github.com/zorbco/flux-api.git \
     ssh://git@ssh.github.com:443/zorbco/flux-api.git https://www.github.com/zorbco/flux-api \
     git@gitlab.com:zorbco/flux-api.git git@bitbucket.org:zorbco/flux-api.git; do
@@ -315,14 +315,14 @@ test_missing_repo_adds_folder_name_only() {
 }
 
 test_no_workspace() {
-  printf 'agent: sbx-kit-claude\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'The acme-shop build fails, acme-orders too.'
   assert_eq 1 "$rc"
   assert_eq acme-shop "$out"
 }
 
 test_unreadable_workspace() {
-  printf 'agent: sbx-kit-claude\nws: &w ../acme-repo\nworkspace: *w\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nws: &w ../acme-repo\nworkspace: *w\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'clean text'
   assert_eq 2 "$rc"
   assert_eq "" "$out"
@@ -331,20 +331,20 @@ test_unreadable_workspace() {
 
 test_broken_link_workspace() {
   ln -s "$tmp/nowhere" "$tmp/work/link"
-  printf 'agent: sbx-kit-claude\nworkspace: ../link\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../link\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'clean text'
   assert_eq 2 "$rc"
 }
 
 test_dotdot_after_missing_folder() {
-  printf 'agent: sbx-kit-claude\nworkspace: ../missing/../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../missing/../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'clean text'
   assert_eq 2 "$rc"
   grep -qF 'cannot read the workspace of' "$tmp/err" || fail "stderr: $(cat "$tmp/err")"
 }
 
 test_map_workspace_path() {
-  printf 'agent: sbx-kit-claude\nworkspace:\n  path: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace:\n  path: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'It clones acme-orders.'
   assert_eq 1 "$rc"
 }
@@ -445,7 +445,7 @@ test_public_pin_with_compound_kit_name_passes() {
   # the fixture namespace holds the secret ledger_token, so `token` is a strong part there (a true flag, not a pin bug)
   rm "$tmp/work/acme-repo/.sbx-broker"
   run_check 'git+https://github.com/abrose/sbx-kit-claude-token.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c
-docker.io/docker/sbx-kit-claude:latest'
+docker.io/sbx/claude:latest'
   assert_eq "" "$out"
   assert_eq 0 "$rc"
 }
@@ -453,11 +453,11 @@ docker.io/docker/sbx-kit-claude:latest'
 test_public_word_passes_as_weak_word() {
   s7_remote
   printf '%s\n' '# No Java 21 / Maven kit in the catalog: see the missing-kit report in this folder.' \
-    'agent: sbx-kit-claude' 'workspace: ../acme-repo' >"$tmp/work/acme-shop/sbxenv.yaml"
+    'agent: claude' 'workspace: ../acme-repo' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'Java 21 with Maven'
   assert_eq "" "$out"
   assert_eq 0 "$rc"
-  printf '# ledger app\nagent: sbx-kit-claude\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf '# ledger app\nagent: claude\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'The ledger fails.'
   assert_eq 1 "$rc"
   grep -qxF ledger <<<"$out" || fail "no ledger in [$out]"
@@ -494,7 +494,7 @@ test_list_comment_and_case() {
 # remote, a namespace and a secret) and quillportal, and group/deep-ledger two folders down.
 multi_repo() {
   local r=$tmp/work/repos
-  printf 'agent: sbx-kit-claude\nworkspace: ../repos\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../repos\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   mkdir -p "$r"
   git -C "$r" init -q quill-billing
   git -C "$r" init -q quillportal
@@ -568,7 +568,7 @@ test_parent_folder_inside_outer_work_tree() {
   git init -q "$tmp/outer"
   mkdir -p "$tmp/outer/repos"
   nested_repo "$tmp/outer/repos"
-  printf 'agent: sbx-kit-claude\nworkspace: ../../outer/repos\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  printf 'agent: claude\nworkspace: ../../outer/repos\n' >"$tmp/work/acme-shop/sbxenv.yaml"
   nested_flagged
 }
 
@@ -757,13 +757,13 @@ test_generic_words_from_tracked_files_only() {
   assert_eq 1 "$rc"
   assert_eq zorbflux "$out"
   # the tracked skill files still make the kit name of the project file generic
-  run_check 'The sbx-kit-claude agent fails.'
+  run_check 'The claude agent fails.'
   assert_eq 0 "$rc"
 }
 
 # An ISO date is no project word: the Date field of every report, and a date in a comment of the project file.
 test_iso_dates_pass() {
-  printf '%s\n' '# in the sandbox, 2026-12-07' 'agent: sbx-kit-claude' 'workspace: ../acme-repo' \
+  printf '%s\n' '# in the sandbox, 2026-12-07' 'agent: claude' 'workspace: ../acme-repo' \
     >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check '- **Date:** 2026-12-07, then 2026-12-08,2026-12-07.'
   assert_eq "" "$out"
@@ -780,7 +780,7 @@ test_date_next_to_project_word_still_flagged() {
 # Locale settings are public: the env names LANG, LANGUAGE and LC_*, and the locale names C.UTF-8, POSIX and
 # <ll>_<CC>.UTF-8.
 test_locale_env_passes() {
-  printf '%s\n' 'agent: sbx-kit-claude' 'workspace: ../acme-repo' 'env:' '  LANG: C.UTF-8' '  LANGUAGE: en_US:en' \
+  printf '%s\n' 'agent: claude' 'workspace: ../acme-repo' 'env:' '  LANG: C.UTF-8' '  LANGUAGE: en_US:en' \
     '  LC_ALL: POSIX' '  LC_CTYPE: de_DE.UTF-8' >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check 'LANG=C.UTF-8, LANGUAGE, LC_ALL=POSIX, LC_CTYPE=de_DE.UTF-8, C.UTF8, en_US.utf8'
   assert_eq "" "$out"
@@ -797,7 +797,7 @@ test_report_template_words_pass_without_git() {
   check=$tmp/copy/bin/sbx-report-check
   {
     sed 's/^/# /' "$tpl"
-    printf '%s\n' 'agent: sbx-kit-claude'
+    printf '%s\n' 'agent: claude'
   } >"$tmp/work/acme-shop/sbxenv.yaml"
   run_check "$(cat "$tpl")"
   assert_eq "" "$out"

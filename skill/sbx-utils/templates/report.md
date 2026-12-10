@@ -16,7 +16,7 @@ report. -->
 | sbx | <version> | `sbx version` |
 | `sbx-task` | <short commit> | `git -C "$(dirname "$(readlink "$(command -v sbx-task)")")/.." rev-parse --short HEAD` |
 | sbx-broker | <commit, or "not used"> | the `vcs.revision` line of `go version -m "$(command -v sbx-broker)"` |
-| Base template | `sbx-stack-base:0` or `sbx-stack-<project>:latest` | `sandboxOptions.template` of the project file, or the overlay |
+| Base template | `sbx-stack-base:1` or `sbx-stack-<project>:latest` | `sandboxOptions.template` of the project file, or the overlay |
 
 ## Kits
 
@@ -25,7 +25,7 @@ placeholder.
 
 ```yaml
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - git+https://github.com/abrose/sbx-kit-<layer>.git
 ```
 

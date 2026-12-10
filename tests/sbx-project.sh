@@ -446,7 +446,7 @@ hub_fixture() {
   cat >"$hub_file" <<'EOF'
 # The hub project of the tests.
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -454,7 +454,7 @@ args:
   repos: {default: "alpha"}   # the default set
   portBase: {required: true}
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - source: git+https://github.com/abrose/sbx-kit-repos.git
     args:
       map: "alpha=https://example.test/alpha.git,beta=https://example.test/beta.git,gamma=https://example.test/gamma.git"
@@ -467,7 +467,7 @@ workspace:
   path: ./hub
   clone: true
 EOF
-  printf 'schemaVersion: "1"\nagent: sbx-kit-claude\nkits:\n  - docker.io/docker/sbx-kit-claude:latest\n' \
+  printf 'schemaVersion: "1"\nagent: claude\nkits:\n  - docker.io/sbx/claude:latest\n' \
     >"$SBX_PROJECTS/demo/sbxenv.yaml"
   cp "$hub_file" "$tmp/hub.orig"
 }

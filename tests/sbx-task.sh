@@ -48,7 +48,7 @@ setup() {
   printf 'check\n' >"$SBX_PROJECTS/ports/.sbx-instance"
   cat >"$SBX_PROJECTS/demo/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -56,7 +56,7 @@ args:
 EOF
   cat >"$SBX_PROJECTS/ports/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -80,7 +80,7 @@ hub_project() {
   printf 'check\n' >"$SBX_PROJECTS/hub/.sbx-instance"
   cat >"$hub_file" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -88,7 +88,7 @@ args:
   repos: {default: "alpha"}
   portBase: {required: true}
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=abc
     args:
       map: "alpha=https://github.com/quillmart/alpha.git,beta=https://github.com/quillmart/beta.git"
@@ -309,7 +309,7 @@ host_project() {
   printf 'check\n' >"$SBX_PROJECTS/host/.sbx-instance"
   cat >"$SBX_PROJECTS/host/sbxenv.yaml" <<EOF
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -360,7 +360,7 @@ capabilities:
             paths: ["/.well-known/**"]'
 
 net_kit() {
-  host_project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest\n  - source: ./kits/net'
+  host_project $'kits:\n  - docker.io/sbx/claude:latest\n  - source: ./kits/net'
   mkdir -p "$SBX_PROJECTS/host/kits/net"
   printf '%s\n' "${1:-$net_kit_ok}" >"$SBX_PROJECTS/host/kits/net/net.yaml"
 }
@@ -433,7 +433,7 @@ test_new_yes_refuses_kit_source_with_an_unknown_scheme() {
 }
 
 test_new_yes_passes_remote_kit_sources() {
-  host_project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest\n  - git+https://github.com/abrose/sbx-kit-node.git\n  - oci://registry.example.test/kits/net:1\n  - https://example.test/kit.zip'
+  host_project $'kits:\n  - docker.io/sbx/claude:latest\n  - git+https://github.com/abrose/sbx-kit-node.git\n  - oci://registry.example.test/kits/net:1\n  - https://example.test/kit.zip'
   "$sbx_task" new --yes host t1
   assert_log_has "env create $(targs t1) --force $SBX_PROJECTS/host/sbxenv.yaml"
 }
@@ -541,24 +541,24 @@ test_template_save_failure_writes_no_overlay() {
   assert_eq "" "$("$sbx_task" ls)"
 }
 
-# base_id <id>: the stub's template list holds sbx-stack-base:0 with this id.
+# base_id <id>: the stub's template list holds sbx-stack-base:1 with this id.
 base_id() {
-  printf '[{"id": "%s", "repository": "docker.io/library/sbx-stack-base", "tag": "0"}]\n' "$1" >"$STUB_TEMPLATES"
+  printf '[{"id": "%s", "repository": "docker.io/library/sbx-stack-base", "tag": "1"}]\n' "$1" >"$STUB_TEMPLATES"
 }
 
-# base_project <id>: the project "based" names the base template sbx-stack-base:0, loaded with this id.
+# base_project <id>: the project "based" names the base template sbx-stack-base:1, loaded with this id.
 base_project() {
   mkdir -p "$SBX_PROJECTS/based"
   printf 'check\n' >"$SBX_PROJECTS/based/.sbx-instance"
   cat >"$SBX_PROJECTS/based/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
   portBase: {required: true}
 sandboxOptions:
-  template: sbx-stack-base:0
+  template: sbx-stack-base:1
   pullPolicy: never
 EOF
   base_id "$1"
@@ -571,7 +571,7 @@ test_template_records_base() {
   local err
   base_project sha256:aaa
   "$sbx_task" template --yes based >/dev/null
-  assert_eq "sbx-stack-base:0 sha256:aaa" "$(cat "$SBX_STACK_STATE/templates/based.base")"
+  assert_eq "sbx-stack-base:1 sha256:aaa" "$(cat "$SBX_STACK_STATE/templates/based.base")"
   err=$("$sbx_task" new --yes based t1 2>&1 >/dev/null)
   assert_eq "" "$err"
 }
@@ -600,13 +600,13 @@ test_template_overlay_holds_no_project_value() {
   base_project sha256:aaa
   cat >"$SBX_PROJECTS/based/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
   portBase: {required: true}
 sandboxOptions:
-  template: "sbx-stack-base:0\nlifecycle:\n  postCreate:\n    - command: echo hi"
+  template: "sbx-stack-base:1\nlifecycle:\n  postCreate:\n    - command: echo hi"
   pullPolicy: never
 EOF
   "$sbx_task" template --yes based >/dev/null
@@ -1081,7 +1081,7 @@ clone_project() {
   printf 'check\n' >"$SBX_PROJECTS/cl/.sbx-instance"
   cat >"$SBX_PROJECTS/cl/sbxenv.yaml" <<EOF
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -1864,7 +1864,7 @@ gitlab_project() {
   printf 'check\n' >"$SBX_PROJECTS/gl/.sbx-instance"
   cat >"$SBX_PROJECTS/gl/sbxenv.yaml" <<'EOF'
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}

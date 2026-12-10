@@ -60,14 +60,14 @@ refused() {
 
 test_map_found_and_absent() {
   local rc
-  project $'kits:\n  - docker.io/docker/sbx-kit-claude:latest
+  project $'kits:\n  - docker.io/sbx/claude:latest
   - source: git+https://github.com/abrose/sbx-kit-repos.git#ref=abc\n    args:\n      map: "alpha=https://h/a.git"'
   assert_eq "alpha=https://h/a.git" "$(hub_map "$tmp/p.yaml")"
   project $'kits:\n  - ../sbx-kit-repos'
   assert_eq "" "$(hub_map "$tmp/p.yaml")"
   project $'kits:\n  - source: ../sbx-kit-repos'
   assert_eq "" "$(hub_map "$tmp/p.yaml")"
-  for body in $'kits:\n  - docker.io/docker/sbx-kit-claude:latest' 'agent: sbx-kit-claude'; do
+  for body in $'kits:\n  - docker.io/sbx/claude:latest' 'agent: claude'; do
     project "$body"
     rc=0
     hub_map "$tmp/p.yaml" >/dev/null || rc=$?

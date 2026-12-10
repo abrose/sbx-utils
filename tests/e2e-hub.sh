@@ -5,7 +5,7 @@
 # The project sits in the layout of sbx-project (<container>/sbx linked from the projects root, the hub at
 # <container>/sbx-hub), so it also proves the linked project folder of sbx-project in real sandboxes.
 # Owner-run: the create shows the sbx prompt for the GitHub kit; answer it in your terminal.
-# Needs: the base template sbx-stack-base:0 (build.sh in sbx-stack-base loads it), a clone of sbx-kit-repos (SBX_KIT_REPOS,
+# Needs: the base template sbx-stack-base:1 (build.sh in sbx-stack-base loads it), a clone of sbx-kit-repos (SBX_KIT_REPOS,
 # default ../sbx-kit-repos next to this repo; the kit is used from that path), and network access to github.com
 # through the rules of sbx-kit-github (its pinned git source). No --yes: sbx-task refuses it for that kit.
 # The single-quoted scripts run in the VM: their $ must stay literal here.
@@ -118,8 +118,8 @@ mkdir -p "$container/sbx" "$SBX_PROJECTS"
 ln -s "$container/sbx" "$SBX_PROJECTS/$project"
 printf 'check\n' >"$SBX_PROJECTS/$project/.sbx-instance"
 loaded=$(in_project sbx template ls | awk 'NR > 1 {print $1 ":" $2}') || fail "cannot list the templates (sbx template ls failed)"
-if ! grep -qxF -e sbx-stack-base:0 -e docker.io/library/sbx-stack-base:0 <<<"$loaded"; then
-  echo "run build.sh in sbx-stack-base first: sbx-stack-base:0 is not loaded" >&2
+if ! grep -qxF -e sbx-stack-base:1 -e docker.io/library/sbx-stack-base:1 <<<"$loaded"; then
+  echo "run build.sh in sbx-stack-base first: sbx-stack-base:1 is not loaded" >&2
   exit 1
 fi
 
@@ -133,7 +133,7 @@ hub=$(cd "$hub" && pwd -P) # the workspace path is the physical path, no link in
 
 cat >"$SBX_PROJECTS/$project/sbxenv.yaml" <<EOF
 schemaVersion: "1"
-agent: sbx-kit-claude
+agent: claude
 args:
   task: {required: true}
   branch: {required: true}
@@ -141,7 +141,7 @@ args:
   repos: {default: "$a"}
   portBase: {required: true}
 kits:
-  - docker.io/docker/sbx-kit-claude:latest
+  - docker.io/sbx/claude:latest
   - source: git+https://github.com/abrose/sbx-kit-github.git#ref=$github_pin
     args:
       owner: docker
@@ -157,7 +157,7 @@ env:
   TASK_BASE: \${{ env.args.base }}
   TASK_REPOS: \${{ env.args.repos }}
 sandboxOptions:
-  template: sbx-stack-base:0
+  template: sbx-stack-base:1
   pullPolicy: never
   skills: "off"
 EOF

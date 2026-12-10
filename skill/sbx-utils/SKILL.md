@@ -89,5 +89,5 @@ or `sbx-task`). Templates: [sbxenv.yaml](templates/sbxenv.yaml), [hub-sbxenv.yam
   `templates/<project>.yaml`.
 - **Kit source:** `git+https://github.com/abrose/sbx-kit-<layer>.git`, from [kits](topics/kits.md) only. No
   `#ref=` unless the owner asks for a pin.
-- **Base template:** `sbx-stack-base:0` with `pullPolicy: never`, built by
+- **Base template:** `sbx-stack-base:1` with `pullPolicy: never`, built by
   [sbx-stack-base](https://github.com/abrose/sbx-stack-base).

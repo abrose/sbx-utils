@@ -432,7 +432,7 @@ shellcheck -x install.sh bin/* lib/*.sh tests/*.sh tests/stub/* tests/skill/make
 
 `tests/e2e.sh` creates real sandboxes. Run it only on purpose. It needs the base template that `examples/hello` names
 (`build.sh` in `sbx-stack-base` loads it). `tests/e2e-hub.sh` does the same for a hub project: it needs the base
-template `sbx-stack-base:0`, the kit `sbx-kit-repos` in a clone (`SBX_KIT_REPOS`, default `../sbx-kit-repos` next to
+template `sbx-stack-base:1`, the kit `sbx-kit-repos` in a clone (`SBX_KIT_REPOS`, default `../sbx-kit-repos` next to
 this repo), network access to github.com, and the sbx instance `check`; it clones two public repos of `docker`. It is
 owner-run: the project file names `sbx-kit-github`, so the create shows the sbx prompt, and the script exits 2 when
 stdin is no terminal.
