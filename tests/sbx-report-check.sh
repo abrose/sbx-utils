@@ -756,8 +756,11 @@ test_generic_words_from_tracked_files_only() {
   run_check 'The zorbflux arg is missing.'
   assert_eq 1 "$rc"
   assert_eq zorbflux "$out"
-  # the tracked skill files still make the kit name of the project file generic
-  run_check 'The claude agent fails.'
+  # the tracked skill files still make a word of the project file generic: pullpolicy is no public or English word and
+  # is not in the report template, so only the tracked files (SKILL.md, topics) let it pass
+  printf 'agent: pullpolicy\nworkspace: ../acme-repo\n' >"$tmp/work/acme-shop/sbxenv.yaml"
+  run_check 'The pullpolicy agent fails.'
+  assert_eq "" "$out"
   assert_eq 0 "$rc"
 }
 
