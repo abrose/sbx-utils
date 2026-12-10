@@ -310,9 +310,11 @@ comm -23 "$work/sparts.s" "$work/public.s" >"$work/sparts.c"
 kinds='project|repo|host|port|secret|ns|task|branch|org|user|path|url|db|alias|route|sha|version|layer|instance|kit|n'
 # Public catalog pins lose only their fixed parts (owner, host, .git#ref=<sha>); the kit name and the tag stay in the
 # text and are checked like any word. A source without a pin needs no rule: its fixed parts hold no project word.
+# docker.io/sbx/<name> is the public Claude kit; docker.io/docker/sbx-kit-<name> stays for older reports.
 sed -E "s/<($kinds)(-[a-z])?>/ /g" "$report" |
   sed -E -e 's#git\+https://github\.com/abrose/sbx-kit-([a-z0-9-]+)\.git\#ref=[0-9a-f]{40}# \1 #g' \
-    -e 's#docker\.io/docker/sbx-kit-([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' >"$work/report.txt"
+    -e 's#docker\.io/docker/sbx-kit-([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' \
+    -e 's#docker\.io/sbx/([a-z0-9-]+):([A-Za-z0-9._-]+)# \1 \2 #g' >"$work/report.txt"
 tokens <"$work/report.txt" | sort -u >"$work/report"
 # whole tokens and their parts of 3 or more characters, for the match against whole strong words (crm in CRM-tool)
 whole <"$work/report.txt" | sort -u >"$work/report.whole3"

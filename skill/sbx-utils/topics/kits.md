@@ -1,6 +1,6 @@
 # The kit catalog
 
-Last updated: 2026-12-08 (the project's own local kit `kits/net`, section "Project rules").
+Last updated: 2026-12-10 (Node comes from `sbx-kit-node` and its arg `nodeVersion`; the base image has none).
 
 The only source of kits for a project file, besides the project's own local kit `kits/net` for its network rules
 (section "Project rules"). A source without `#ref=` follows the default branch of the kit repo (section "Kit
@@ -13,7 +13,7 @@ its place.
 
 | Kit | What it gives | Args | Host scripts and owner steps | Source |
 |---|---|---|---|---|
-| [sbx-kit-node](https://github.com/abrose/sbx-kit-node) | pnpm through corepack (the version of `packageManager`); a `node_modules` of the sandbox's own over each one of the workspace (shared mode; in clone mode and a hub no mounts, and the pnpm store at the workspace root is in the clone's git exclude); runtime rule `registry.npmjs.org` `GET`, `HEAD`. node comes from the base image | `corepackDownloadPrompt`: `"0"` (default, no prompt) or `"1"` | none | `git+https://github.com/abrose/sbx-kit-node.git` |
+| [sbx-kit-node](https://github.com/abrose/sbx-kit-node) | Node, npm and npx from nodejs.org, sha256 checked (the base image has no Node); every project that runs node, npm, npx, yarn, pnpm or a JS tool lists this kit; corepack, and pnpm through it (the version of `packageManager`); a `node_modules` of the sandbox's own over each one of the workspace (shared mode; in clone mode and a hub no mounts, and the pnpm store at the workspace root is in the clone's git exclude); install rules `nodejs.org` (`/dist/**`) and `registry.npmjs.org`, runtime rule `registry.npmjs.org` `GET`, `HEAD` | `nodeVersion`: `lts` (default, the newest LTS), a major such as `"24"` (its newest release), or an exact version such as `"24.24.0"`; take it from the repos' `.nvmrc`, `.node-version`, `engines.node` or CI image. `corepackDownloadPrompt`: `"0"` (default, no prompt) or `"1"` | none | `git+https://github.com/abrose/sbx-kit-node.git` |
 | [sbx-kit-docker](https://github.com/abrose/sbx-kit-docker) | Docker Hub pulls through one mirror on the Mac; pulls (no pushes) from Docker Hub, `mcr.microsoft.com`, `public.ecr.aws`, `ghcr.io` and `quay.io`; a disk warning; agent context. Docker, Compose and Testcontainers run in every sandbox already | `mirrorPort`: default `29500` | `host/sbx-docker-mirror` with `up`, `status`, `down` or `purge`. The owner runs `host/sbx-docker-mirror up` once per Mac (Docker Desktop running), and sets the image disk: `sbx-instance run <instance> -- settings set sandbox.disk.dockerVolume 25g`. "Check the Mac" checks that a clone exists. A `git pull` in that clone changes code that runs on the Mac | `git+https://github.com/abrose/sbx-kit-docker.git` |
 | [sbx-kit-java](https://github.com/abrose/sbx-kit-java) | One or more JDKs of one vendor, chosen at create time, sha256 checked; Maven toolchains for every JDK; an optional system `mvn`, sha512 checked; the proxy authority in each JDK's `cacerts` and the proxy in `~/.m2/settings.xml`; runtime rule `repo.maven.apache.org` `GET`, `HEAD` (Maven Central only, a deploy gets 403); agent context | `javaVersions`: default `"25"`, comma list, the first is the default; `distribution`: `temurin` (default), `zulu`, `graalvm_community`, `sap_machine` or `microsoft`; `mavenVersion`: default `""` (the wrapper only), or an exact version | none | `git+https://github.com/abrose/sbx-kit-java.git` |
 | [sbx-kit-dotnet](https://github.com/abrose/sbx-kit-dotnet) | One or more .NET SDKs, chosen at create time, sha512 checked; the newest is the default and a repo's `global.json` picks another; ICU from the apt archive (cultures work); `~/.dotnet/tools` on `PATH` for zsh and bash login shells (`dotnet ef`); telemetry off and the NuGet revocation lookup offline, so no telemetry or revocation request is blocked; runtime rule `api.nuget.org` `GET`, `HEAD` (nuget.org only, a push gets 403); agent context | `sdkVersions`: default `"10.0"`, comma list of channels (`10.0`) or exact SDKs (`10.0.404`), from 8.0 up, the newest is the default | none | `git+https://github.com/abrose/sbx-kit-dotnet.git` |
@@ -31,10 +31,19 @@ its place.
 
 ```yaml
 kits:
-  - git+https://github.com/abrose/sbx-kit-node.git
+  - source: git+https://github.com/abrose/sbx-kit-node.git
+    args:
+      nodeVersion: "<the Node of the repos>"   # for example "22" from an .nvmrc with 22; lts when they name none
 ```
 
-A new sandbox starts with empty `node_modules`: run `pnpm install` once in it.
+- Every project that needs node, npm, npx, yarn or pnpm lists this kit: the base image has no Node. A project whose
+  `.mcp.json` starts a server with `npx` needs it too.
+- Read `.nvmrc`, `.node-version`, `engines.node` of `package.json` or the CI image of the repos to choose
+  `nodeVersion`. A major (`"22"`) follows its new releases at each create; an exact version (`"22.14.0"`) is a pin;
+  with no such file, leave the arg out: the default `lts` is the newest LTS. `lts/*` in an `.nvmrc` means `lts`;
+  drop a leading `v` (`v22.14.0` is `"22.14.0"`). A range in `engines` (`>=20`) takes `lts` when the newest LTS meets
+  it.
+- A new sandbox starts with empty `node_modules`: run `pnpm install` once in it.
 
 ### sbx-kit-docker
 
@@ -217,6 +226,8 @@ kits:
 - Never enable the official `playwright` plugin of Claude Code in the same sandbox.
 - About 1 GB of disk and 45 s more per create; a project template keeps it.
 - It works beside `sbx-kit-node`. Another kit may carry the same apt archive rule.
+- It brings a private Node for its MCP server only, off the `PATH`: it gives the project no `node`. A project that
+  runs Node lists `sbx-kit-node` as well.
 
 ### sbx-kit-claude-token
 

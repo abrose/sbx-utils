@@ -450,6 +450,24 @@ docker.io/sbx/claude:latest'
   assert_eq 0 "$rc"
 }
 
+test_public_sbx_source_passes() {
+  # The org of the remote makes sbx a project word here: only the rule for docker.io/sbx/ lets the source pass.
+  s7_remote git@github.com:sbx/sample-node.git
+  run_check 'The org sbx owns it.'
+  assert_eq 1 "$rc"
+  grep -qxF sbx <<<"$out" || fail "no sbx in [$out]"
+  run_check 'kits: docker.io/sbx/claude:latest'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+}
+
+test_sbx_source_keeps_client_words_checked() {
+  s7_remote git@github.com:quillmart/sample-node.git
+  run_check 'docker.io/sbx/quillmart:latest'
+  assert_eq 1 "$rc"
+  grep -qxF quillmart <<<"$out" || fail "no quillmart in [$out]"
+}
+
 test_public_word_passes_as_weak_word() {
   s7_remote
   printf '%s\n' '# No Java 21 / Maven kit in the catalog: see the missing-kit report in this folder.' \
