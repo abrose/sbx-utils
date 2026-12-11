@@ -29,11 +29,20 @@ its place.
 
 ### sbx-kit-node
 
+When the repos name no Node, the line has no args (the default `lts`, the newest LTS):
+
+```yaml
+kits:
+  - git+https://github.com/abrose/sbx-kit-node.git
+```
+
+When the repos name a Node, set `nodeVersion`:
+
 ```yaml
 kits:
   - source: git+https://github.com/abrose/sbx-kit-node.git
     args:
-      nodeVersion: "<the Node of the repos>"   # for example "22" from an .nvmrc with 22; lts when they name none
+      nodeVersion: "<the Node of the repos>"   # for example "22" from an .nvmrc with 22
 ```
 
 - Every project that needs node, npm, npx, yarn or pnpm lists this kit: the base image has no Node. A project whose
