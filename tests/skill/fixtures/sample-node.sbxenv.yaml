@@ -8,7 +8,7 @@ args:
   port0: {required: true}
 kits:
   - docker.io/sbx/claude:latest
-  - git+https://github.com/abrose/sbx-kit-node.git#ref=3ecec7dfc11da599f71699ded0a231f0a4dbe659
+  - git+https://github.com/abrose/sbx-kit-node.git#ref=79c5d23050db3b245354925893901fe911f1df8d
 workspace:
   path: @REPO@
   clone: true
