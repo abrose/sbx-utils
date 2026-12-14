@@ -138,6 +138,38 @@ skill's rule (read the keys of a file, never the values) stays the first. `.env*
 skill reads its key names with `grep -o '^[A-Za-z_][A-Za-z0-9_]*=' <file> | sort -u`, and asks you to run that line
 yourself when a rule blocks it.
 
+## Update the Mac clones
+
+```bash
+sbx-project pull <project>
+```
+
+`pull` fast-forwards each clone in `<container>/repos/` on the branch that is checked out, so you and the setup Claude
+read current code. Run it from any folder: it finds the container through the link `<projects root>/<project>`. The
+VM clones from origin, so `pull` changes no task and not the hub.
+
+```text
+alpha   main     updated, 3 commits (a1b2c3d..e4f5a6b)
+beta    feat/x   up to date
+gamma   main     skipped: uncommitted changes
+delta   -        skipped: detached HEAD
+1 updated, 1 up to date, 2 skipped, 0 failed
+```
+
+The repos run one after the other, in name order, with your own git and SSH setup, so a password or host key prompt
+reaches you. Per repo the first case that matches decides: a merge, rebase, cherry-pick or revert in progress (also a
+paused sequence of several commits), a detached HEAD, no upstream, or a change to a tracked file (staged or not) is a
+skip; then it fetches the upstream's remote (`--prune`); an upstream branch that the remote deleted is a skip
+(`the upstream <upstream> is gone`); a branch that is ahead and behind is a skip
+(`diverged from <upstream> (N ahead, M behind)`); a branch that is behind gets `git merge --ff-only`. Untracked and
+ignored files are fine, unless the upstream adds a file of that name: then the repo is a skip
+(`the upstream adds <file>, which is here untracked or ignored`), because git would overwrite an ignored file without a
+word. `pull` never stashes, rebases, makes a merge commit, resets or switches a branch: fix a skipped repo by hand. A
+folder in `repos/` without `.git` is left out.
+
+Exit codes: 0 when nothing was skipped or failed (also for an empty `repos/`); 1 when a repo was skipped or failed,
+or a refusal (bad project name, no project, no `repos/` folder); 2 usage.
+
 ## Start a task
 
 ```bash

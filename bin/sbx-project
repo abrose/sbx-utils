@@ -15,6 +15,7 @@ usage: sbx-project init
        sbx-project set <project> <name> <repo>[,<repo>...]
        sbx-project unset <project>
        sbx-project unset <project> <name>
+       sbx-project pull <project>
 
 init, run in an empty folder (the container), asks for a project name and repo URLs, then builds
 <container>/sbx, <container>/repos/<repo>, <container>/sbx-hub and <container>/.claude/settings.json,
@@ -24,6 +25,10 @@ sets, set and unset work on the named repo sets of a hub project (args set-<name
 <projects root>/<project>/sbxenv.yaml; sbx-task new --set <name> starts a task with one).
 sets lists the default and each set. set and unset without a name ask for it, with a numbered list;
 with a name they change that set without a question. Each changes one line of the project file.
+
+pull fast-forwards each Mac clone in <container>/repos on its current branch. A repo that cannot
+fast-forward (detached HEAD, no upstream, uncommitted changes, a merge or rebase in progress, a
+diverged branch) is skipped with the reason; pull never stashes, rebases, resets or switches a branch.
 EOF
   exit 2
 }
@@ -649,6 +654,138 @@ cmd_unset() {
   echo "set $2 removed"
 }
 
+# commits <n>: "1 commit" or "<n> commits".
+commits() {
+  if [ "$1" -eq 1 ]; then
+    echo "1 commit"
+  else
+    echo "$1 commits"
+  fi
+}
+
+# pull_line <name> <branch> <name width> <branch width> <text>: the line of one repo; "-" for no branch.
+pull_line() {
+  printf "%-${3}s  %-${4}s  %s\n" "$1" "${2:--}" "$5"
+}
+
+# pull_repo <dir> <name> <branch> <name width> <branch width>: fast-forwards one clone on its branch and prints its
+# line. Returns 0 updated, 10 up to date, 20 skipped, 30 failed. The first case that matches decides; the only change
+# it ever makes is git merge --ff-only. git's own messages go to stderr.
+pull_repo() {
+  local d=$1 n=$2 b=$3 nw=$4 bw=$5 p up remote counts ahead behind old new in_way=()
+  # Before the detached HEAD: a stopped rebase detaches HEAD. sequencer/ stays while a cherry-pick or revert of
+  # several commits waits for --continue.
+  for p in MERGE_HEAD rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD sequencer; do
+    p=$(git -C "$d" rev-parse --git-path "$p") || p=""
+    case $p in "" | /*) ;; *) p=$d/$p ;; esac
+    if [ -n "$p" ] && [ -e "$p" ]; then
+      pull_line "$n" "$b" "$nw" "$bw" "skipped: a merge or rebase in progress"
+      return 20
+    fi
+  done
+  if [ -z "$b" ]; then
+    pull_line "$n" "$b" "$nw" "$bw" "skipped: detached HEAD"
+    return 20
+  fi
+  if ! up=$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+    pull_line "$n" "$b" "$nw" "$bw" "skipped: no upstream"
+    return 20
+  fi
+  if ! git -C "$d" diff --quiet || ! git -C "$d" diff --cached --quiet; then
+    pull_line "$n" "$b" "$nw" "$bw" "skipped: uncommitted changes"
+    return 20
+  fi
+  remote=$(git -C "$d" config "branch.$b.remote") || remote=""
+  if [ "$remote" != . ] && ! git -C "$d" fetch --prune --quiet "$remote"; then
+    pull_line "$n" "$b" "$nw" "$bw" "failed: fetch"
+    return 30
+  fi
+  # The fetch prunes an upstream branch that the remote deleted, as after the merge of a feature branch.
+  if ! git -C "$d" rev-parse -q --verify '@{u}' >/dev/null; then
+    pull_line "$n" "$b" "$nw" "$bw" "skipped: the upstream $up is gone"
+    return 20
+  fi
+  if ! counts=$(git -C "$d" rev-list --left-right --count 'HEAD...@{u}'); then
+    pull_line "$n" "$b" "$nw" "$bw" "failed: compare with $up"
+    return 30
+  fi
+  read -r ahead behind <<<"$counts"
+  if [ "$behind" -eq 0 ]; then
+    if [ "$ahead" -eq 0 ]; then
+      pull_line "$n" "$b" "$nw" "$bw" "up to date"
+    else
+      pull_line "$n" "$b" "$nw" "$bw" "up to date, $(commits "$ahead") not pushed"
+    fi
+    return 10
+  fi
+  if [ "$ahead" -ne 0 ]; then
+    pull_line "$n" "$b" "$nw" "$bw" "skipped: diverged from $up ($ahead ahead, $behind behind)"
+    return 20
+  fi
+  # A file that the upstream adds and that is here untracked or ignored: git refuses to overwrite an untracked one,
+  # but it overwrites an ignored one without a word. Both are the owner's work.
+  while IFS= read -r -d '' p; do
+    if [ -e "$d/$p" ] || [ -L "$d/$p" ]; then
+      in_way+=("$p")
+    fi
+  done < <(git -C "$d" diff --no-renames --name-only --diff-filter=A -z HEAD '@{u}')
+  if [ "${#in_way[@]}" -gt 0 ]; then
+    p="skipped: the upstream adds ${in_way[0]}, which is here untracked or ignored"
+    [ "${#in_way[@]}" -eq 1 ] || p="$p (and $((${#in_way[@]} - 1)) more)"
+    pull_line "$n" "$b" "$nw" "$bw" "$p"
+    return 20
+  fi
+  old=$(git -C "$d" rev-parse --short=7 HEAD)
+  if ! git -C "$d" merge --ff-only --quiet '@{u}'; then
+    pull_line "$n" "$b" "$nw" "$bw" "failed: merge"
+    return 30
+  fi
+  new=$(git -C "$d" rev-parse --short=7 HEAD)
+  pull_line "$n" "$b" "$nw" "$bw" "updated, $(commits "$behind") ($old..$new)"
+}
+
+# cmd_pull <project>: fast-forwards each Mac clone in <container>/repos on its current branch, one after the other in
+# name order, and skips with a reason each one that cannot fast-forward. It never stashes, rebases, makes a merge
+# commit, resets or switches a branch, and never touches the hub. stdin stays the terminal, so a password or host key
+# prompt reaches the owner. Exit 0 when nothing was skipped or failed, else 1.
+cmd_pull() {
+  local dir container repos d b n i rc nw=1 bw=1 dirs=() names=() branches=()
+  local updated=0 current=0 skipped=0 failed=0
+  [[ $1 =~ $ref_name_re ]] || die "bad project name: $1"
+  dir=$(projects_root)/$1
+  [ -d "$dir" ] || die "no project: $dir"
+  # init made <projects root>/<project> a link to <container>/sbx: the container is the physical folder above it.
+  container=$(cd -P "$dir/.." && pwd -P) || die "cannot read the folder above $dir"
+  repos=$container/repos
+  [ -d "$repos" ] || die "no repos folder: $repos"
+  # A caller's git variables would point every git call at one repo.
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+    GIT_NAMESPACE
+  for d in "$repos"/*/; do
+    d=${d%/}
+    [ -d "$d" ] && [ -e "$d/.git" ] || continue
+    b=$(git -C "$d" symbolic-ref -q --short HEAD) || b=""
+    n=${d##*/}
+    dirs+=("$d")
+    names+=("$n")
+    branches+=("$b")
+    [ "${#n}" -le "$nw" ] || nw=${#n}
+    [ "${#b}" -le "$bw" ] || bw=${#b}
+  done
+  for i in "${!dirs[@]}"; do
+    rc=0
+    pull_repo "${dirs[$i]}" "${names[$i]}" "${branches[$i]}" "$nw" "$bw" || rc=$?
+    case $rc in
+      0) updated=$((updated + 1)) ;;
+      10) current=$((current + 1)) ;;
+      20) skipped=$((skipped + 1)) ;;
+      *) failed=$((failed + 1)) ;;
+    esac
+  done
+  echo "$updated updated, $current up to date, $skipped skipped, $failed failed"
+  [ "$skipped" -eq 0 ] && [ "$failed" -eq 0 ]
+}
+
 case ${1:-} in
   init)
     [ "$#" -eq 1 ] || usage
@@ -671,6 +808,10 @@ case ${1:-} in
       3) cmd_unset "$2" "$3" ;;
       *) usage ;;
     esac
+    ;;
+  pull)
+    [ "$#" -eq 2 ] || usage
+    cmd_pull "$2"
     ;;
   *) usage ;;
 esac

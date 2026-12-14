@@ -693,6 +693,296 @@ test_unset_interactive() {
   assert_eq '<   set-beta-only: {default: "beta"}' "$(changes)"
 }
 
+# --- pull ---
+
+# Runs sbx-project pull with the args from $HOME, outside the container; sets rc, keeps $tmp/out and $tmp/err.
+run_pull() {
+  rc=0
+  (cd "$HOME" && "$bash_bin" "$cmd" pull "$@" </dev/null >"$tmp/out" 2>"$tmp/err") || rc=$?
+}
+
+# make_project: the layout that init makes for the project demo: <container>/sbx, <container>/repos and the link.
+make_project() {
+  mkdir -p "$container/sbx" "$container/repos" "$SBX_PROJECTS"
+  ln -s "$container/sbx" "$SBX_PROJECTS/demo"
+}
+
+# clone_into_repos <origin> [folder]: a clone of origin <origin> in repos/<folder> (default: the origin's name).
+clone_into_repos() {
+  git clone -q "$tmp/origin/$1.git" "$container/repos/${2:-$1}"
+}
+
+# commit_in <dir> [file]: a commit in <dir>; with a file name, the commit adds that file.
+commit_in() {
+  if [ -n "${2:-}" ]; then
+    echo "$2" >"$1/$2"
+    git -C "$1" add "$2"
+  fi
+  git -C "$1" -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -q --allow-empty -m c
+}
+
+# push_origin <origin> [file]: one new commit on main of origin <origin>, through a clone of its own.
+push_origin() {
+  [ -d "$tmp/push/$1" ] || git clone -q "$tmp/origin/$1.git" "$tmp/push/$1"
+  commit_in "$tmp/push/$1" "${2:-}"
+  git -C "$tmp/push/$1" push -q origin HEAD:main
+}
+
+# line <name>: the stdout line of repo <name>, with each run of blanks squeezed to one.
+line() {
+  awk -v n="$1" '$1 == n' "$tmp/out" | tr -s ' '
+}
+
+summary_line() {
+  tail -n 1 "$tmp/out"
+}
+
+head_of() {
+  git -C "$container/repos/$1" rev-parse HEAD
+}
+
+test_pull_usage() {
+  run_pull
+  assert_eq 2 "$rc"
+  run_pull demo extra
+  assert_eq 2 "$rc"
+}
+
+test_pull_refusals() {
+  run_pull ../demo
+  assert_eq 1 "$rc"
+  assert_err_has "bad project name: ../demo"
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_err_has "no project: "
+  mkdir -p "$container/sbx" "$SBX_PROJECTS"
+  ln -s "$container/sbx" "$SBX_PROJECTS/demo"
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_err_has "no repos folder: "
+  assert_err_has "/c/repos"
+}
+
+test_pull_empty() {
+  make_project
+  run_pull demo
+  assert_eq 0 "$rc"
+  assert_eq "0 updated, 0 up to date, 0 skipped, 0 failed" "$(summary_line)"
+}
+
+test_pull_updates() {
+  local old new
+  make_project
+  clone_into_repos alpha
+  old=$(git -C "$container/repos/alpha" rev-parse --short=7 HEAD)
+  push_origin alpha
+  push_origin alpha
+  new=$(git -C "$tmp/origin/alpha.git" rev-parse --short=7 main)
+  run_pull demo
+  assert_eq 0 "$rc"
+  assert_eq "alpha main updated, 2 commits ($old..$new)" "$(line alpha)"
+  assert_eq "$(git -C "$tmp/origin/alpha.git" rev-parse main)" "$(head_of alpha)"
+  assert_eq "1 updated, 0 up to date, 0 skipped, 0 failed" "$(summary_line)"
+}
+
+test_pull_up_to_date() {
+  make_project
+  clone_into_repos alpha
+  run_pull demo
+  assert_eq 0 "$rc"
+  assert_eq "alpha main up to date" "$(line alpha)"
+  assert_eq "0 updated, 1 up to date, 0 skipped, 0 failed" "$(summary_line)"
+}
+
+test_pull_ahead_only() {
+  make_project
+  clone_into_repos alpha
+  commit_in "$container/repos/alpha"
+  run_pull demo
+  assert_eq 0 "$rc"
+  assert_eq "alpha main up to date, 1 commit not pushed" "$(line alpha)"
+}
+
+test_pull_skips() {
+  local r=$container/repos n before=()
+  make_project
+  for n in detached diverged noupstream rebasing staged unstaged; do
+    clone_into_repos alpha "$n"
+  done
+  git -C "$r/detached" checkout -q --detach
+  # A file of its own: an empty commit made in the same second as the origin's would have the same hash.
+  commit_in "$r/diverged" mine
+  git -C "$r/noupstream" checkout -q -b local
+  mkdir "$(git -C "$r/rebasing" rev-parse --absolute-git-dir)/rebase-merge"
+  echo x >"$r/staged/new"
+  git -C "$r/staged" add new
+  commit_in "$r/unstaged" f
+  echo changed >"$r/unstaged/f"
+  push_origin alpha
+  for n in detached diverged noupstream rebasing staged unstaged; do
+    before+=("$(head_of "$n")")
+  done
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "detached - skipped: detached HEAD" "$(line detached)"
+  assert_eq "diverged main skipped: diverged from origin/main (1 ahead, 1 behind)" "$(line diverged)"
+  assert_eq "noupstream local skipped: no upstream" "$(line noupstream)"
+  assert_eq "rebasing main skipped: a merge or rebase in progress" "$(line rebasing)"
+  assert_eq "staged main skipped: uncommitted changes" "$(line staged)"
+  assert_eq "unstaged main skipped: uncommitted changes" "$(line unstaged)"
+  assert_eq "0 updated, 0 up to date, 6 skipped, 0 failed" "$(summary_line)"
+  assert_eq "${before[*]}" "$(for n in detached diverged noupstream rebasing staged unstaged; do head_of "$n"; done |
+    tr '\n' ' ' | sed 's/ $//')"
+}
+
+test_pull_untracked_is_fine() {
+  make_project
+  clone_into_repos alpha
+  echo notes >"$container/repos/alpha/notes.txt"
+  push_origin alpha
+  run_pull demo
+  assert_eq 0 "$rc"
+  case $(line alpha) in "alpha main updated, 1 commit ("*) ;; *) fail "got [$(line alpha)]" ;; esac
+}
+
+test_pull_fetch_fails() {
+  make_project
+  clone_into_repos alpha
+  clone_into_repos beta
+  rm -rf "$tmp/origin/alpha.git"
+  push_origin beta
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "alpha main failed: fetch" "$(line alpha)"
+  case $(line beta) in "beta main updated, 1 commit ("*) ;; *) fail "got [$(line beta)]" ;; esac
+  assert_eq "1 updated, 0 up to date, 0 skipped, 1 failed" "$(summary_line)"
+  [ -s "$tmp/err" ] || fail "git's message is not on stderr"
+}
+
+test_pull_merge_fails() {
+  local before
+  make_project
+  clone_into_repos alpha
+  push_origin alpha
+  # A lock left behind by another git: the merge cannot write the index.
+  touch "$container/repos/alpha/.git/index.lock"
+  before=$(head_of alpha)
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "alpha main failed: merge" "$(line alpha)"
+  assert_eq "$before" "$(head_of alpha)"
+}
+
+test_pull_skips_untracked_in_the_way() {
+  local before
+  make_project
+  clone_into_repos alpha
+  echo mine >"$container/repos/alpha/f"
+  push_origin alpha f
+  before=$(head_of alpha)
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "alpha main skipped: the upstream adds f, which is here untracked or ignored" "$(line alpha)"
+  assert_eq "$before" "$(head_of alpha)"
+  assert_eq mine "$(cat "$container/repos/alpha/f")"
+}
+
+# git counts an ignored file as expendable: a merge that adds it overwrites it without a word.
+test_pull_skips_ignored_in_the_way() {
+  local r=$container/repos/alpha
+  make_project
+  clone_into_repos alpha
+  echo /secret.env >>"$r/.git/info/exclude"
+  echo mine >"$r/secret.env"
+  echo mine >"$r/g"
+  echo /g >>"$r/.git/info/exclude"
+  push_origin alpha secret.env
+  push_origin alpha g
+  run_pull demo
+  assert_eq 1 "$rc"
+  case $(line alpha) in
+    "alpha main skipped: the upstream adds "*", which is here untracked or ignored (and 1 more)") ;;
+    *) fail "got [$(line alpha)]" ;;
+  esac
+  assert_eq mine "$(cat "$r/secret.env")"
+  assert_eq mine "$(cat "$r/g")"
+}
+
+test_pull_skips_a_stopped_rebase() {
+  local r=$container/repos/alpha
+  make_project
+  clone_into_repos alpha
+  echo local >"$r/f"
+  git -C "$r" add f
+  git -C "$r" -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -q -m local
+  push_origin alpha f
+  git -C "$r" fetch -q
+  git -C "$r" -c user.name=t -c user.email=t@localhost rebase -q origin/main >/dev/null 2>&1 &&
+    fail "the rebase did not stop"
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "alpha - skipped: a merge or rebase in progress" "$(line alpha)"
+}
+
+test_pull_skips_a_paused_sequence() {
+  make_project
+  clone_into_repos alpha
+  mkdir "$container/repos/alpha/.git/sequencer"
+  push_origin alpha
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "alpha main skipped: a merge or rebase in progress" "$(line alpha)"
+}
+
+test_pull_skips_a_gone_upstream() {
+  local r=$container/repos/alpha
+  make_project
+  clone_into_repos alpha
+  git clone -q "$tmp/origin/alpha.git" "$tmp/push/alpha"
+  git -C "$tmp/push/alpha" push -q origin HEAD:feat
+  git -C "$r" fetch -q
+  git -C "$r" checkout -q -b feat --track origin/feat
+  git -C "$tmp/origin/alpha.git" branch -q -D feat
+  run_pull demo
+  assert_eq 1 "$rc"
+  assert_eq "alpha feat skipped: the upstream origin/feat is gone" "$(line alpha)"
+  assert_err_lacks "fatal"
+}
+
+test_pull_ignores_git_env() {
+  make_project
+  clone_into_repos alpha
+  clone_into_repos beta
+  push_origin alpha
+  push_origin beta
+  GIT_DIR=$container/repos/alpha/.git GIT_WORK_TREE=$container/repos/alpha run_pull demo
+  assert_eq 0 "$rc"
+  assert_eq "2 updated, 0 up to date, 0 skipped, 0 failed" "$(summary_line)"
+  assert_eq "$(git -C "$tmp/origin/beta.git" rev-parse main)" "$(head_of beta)"
+}
+
+test_pull_upstream_on_other_remote() {
+  make_project
+  clone_into_repos alpha
+  git -C "$container/repos/alpha" remote rename origin up
+  git -C "$container/repos/alpha" remote add origin "$tmp/nowhere.git"
+  push_origin alpha
+  run_pull demo
+  assert_eq 0 "$rc"
+  case $(line alpha) in "alpha main updated, 1 commit ("*) ;; *) fail "got [$(line alpha)]" ;; esac
+}
+
+test_pull_leaves_out_non_repos() {
+  make_project
+  clone_into_repos alpha
+  mkdir "$container/repos/notes"
+  touch "$container/repos/file"
+  run_pull demo
+  assert_eq 0 "$rc"
+  assert_eq 2 "$(wc -l <"$tmp/out" | tr -d ' ')"
+  assert_eq "alpha main up to date" "$(line alpha)"
+}
+
 out=$(mktemp)
 passed=0
 total=0

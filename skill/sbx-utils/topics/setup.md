@@ -59,7 +59,9 @@ A new project gets a container: one folder that holds the project folder, the ow
 ### Read the repos (a container project)
 
 Read the clones in `repos/` before you ask: they answer most questions of step 1. Read them; never write into them
-and never run them.
+and never run them. When the clones may be old, ask the owner to run `sbx-project pull <project>` in the terminal:
+it fast-forwards each clone on its branch with the owner's git and SSH setup, and skips, with the reason, each
+clone it cannot fast-forward.
 
 1. The repos: `ls -A repos/`. Each folder is one repo, and its name is the repo's name in the map. An empty
    `repos/`: the owner first clones each repo in the terminal, in the container root,
