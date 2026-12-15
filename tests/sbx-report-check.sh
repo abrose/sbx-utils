@@ -481,6 +481,24 @@ test_public_word_passes_as_weak_word() {
   grep -qxF ledger <<<"$out" || fail "no ledger in [$out]"
 }
 
+# The GitLab kit names its product in the kit source and often in the host of the project: a report names the kit.
+test_gitlab_kit_name_passes() {
+  s7_remote git@gitlab.vorncorp.example:quillmart/sample-node.git
+  cat >"$tmp/work/acme-shop/sbxenv.yaml" <<'EOF'
+agent: claude
+workspace: ../acme-repo
+kits:
+  - source: git+https://github.com/abrose/sbx-kit-gitlab.git
+    args: {host: gitlab.vorncorp.example}
+EOF
+  run_check 'The kit sbx-kit-gitlab fails on the GitLab host.'
+  assert_eq "" "$out"
+  assert_eq 0 "$rc"
+  run_check 'The kit fails on gitlab.vorncorp.example.'
+  assert_eq 1 "$rc"
+  grep -qF vorncorp <<<"$out" || fail "no vorncorp in [$out]"
+}
+
 test_foreign_pin_flagged() {
   s7_remote git@github.com:quillmart/sample-node.git
   run_check 'git+https://github.com/quillmart/sbx-kit-node.git#ref=2d29beff030819f54f9c7d144562e7d9873b186c'

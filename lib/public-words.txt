@@ -5,6 +5,7 @@
 node
 docker
 github
+gitlab
 playwright
 claude
 # languages and runtimes
