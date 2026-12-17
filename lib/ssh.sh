@@ -33,11 +33,17 @@ names_gitlab() {
   grep -qF sbx-kit-gitlab "$1" || yq -r '.. | select(tag == "!!str")' "$1" | grep -qF sbx-kit-gitlab
 }
 
-# gitlab_ssh <project file>: status 0 when an entry of .kits names sbx-kit-gitlab and sets args.hostKeys (SSH mode).
-gitlab_ssh() {
-  yq -e '[.kits[] | select(tag == "!!map" and ((.source // "") | contains("sbx-kit-gitlab"))
-    and (.args.hostKeys // "") != "")] | length > 0' "$1" >/dev/null 2>&1
+# gitlab_arg_set <project file> <arg>: status 0 when an entry of .kits names sbx-kit-gitlab and sets args.<arg>.
+gitlab_arg_set() {
+  ARG=$2 yq -e '[.kits[] | select(tag == "!!map" and ((.source // "") | contains("sbx-kit-gitlab"))
+    and (.args[strenv(ARG)] // "") != "")] | length > 0' "$1" >/dev/null 2>&1
 }
+
+# gitlab_ssh <project file>: status 0 for sbx-kit-gitlab in SSH mode (args.hostKeys set).
+gitlab_ssh() { gitlab_arg_set "$1" hostKeys; }
+
+# gitlab_https <project file>: status 0 for sbx-kit-gitlab in HTTPS mode (args.placeholder set).
+gitlab_https() { gitlab_arg_set "$1" placeholder; }
 
 # gitlab_https_bound <project file>: prints the service of each entry of sbx-kit-gitlab that sets args.placeholder
 # (HTTPS mode) while the file binds its kit credential (args.service, default gitlab). Status 0 when there is one.

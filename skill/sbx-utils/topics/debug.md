@@ -218,7 +218,7 @@ credential: they name a path, a rule id or a repo name.
 | A `clone` step | The origin is not reachable or not allowed | Check 4 for a blocked host (`sbx-kit-github` owns the GitHub rules); a private repo needs the token bound before the create ([kits](kits.md)); a wrong URL in the map: fix the map |
 | A `name` or `path` step, or `not in the repo map` | The set names a repo that the map lacks, a bad name, or a folder that is no clone | Fix the map or the set; a folder in the hub that is no clone: the owner removes it from the hub |
 | A `branch`, `files` or `setup` step | The branch checkout, the copy of `files/<repo>/` or `setup/<repo>.sh` failed | The owner fixes the hub file or the script and commits the hub again |
-| A GitLab host | The project file lacks `sbx-kit-gitlab`, or the SSH side is not ready | The kit entry and the map entry `git@<host>:<group>/<repo>.git` ([kits](kits.md)); then check 9 |
+| A GitLab host | The project file lacks `sbx-kit-gitlab`, or the SSH side (SSH mode) or the custom secret (HTTPS mode) is not ready | The kit entry and the map entry `git@<host>:<group>/<repo>.git` (SSH mode) or `https://<host>/<group>/<repo>.git` (HTTPS mode) ([kits](kits.md)); then check 9 |
 
 After the fix, the owner runs `sbx-task run <task>` in their terminal: its start runs the hook again. A repo whose
 folder already exists is skipped; a clone that failed halfway was removed.
@@ -234,7 +234,8 @@ folder already exists is skipped; a clone that failed halfway was removed.
 
 ## 9. The SSH agent and GitLab
 
-Only for a project with `sbx-kit-gitlab`, or with an `ssh://` or `git@<host>:` URL in its map. You run `sbx-agent
+Only for a project with `sbx-kit-gitlab`. The SSH rows: for the kit in SSH mode (`hostKeys`), or an `ssh://` or
+`git@<host>:` URL in the map. The HTTPS rows at the end: for the kit in HTTPS mode (`placeholder`). You run `sbx-agent
 status` in the project folder: it shows the job, the number and types of the keys (never a key comment), and the
 settings of the project's instance. It changes nothing. A fix goes to the owner: `sbx-agent install`, `sbx-agent load`
 and the `sbx settings set` and `sbx daemon restart` commands run in the owner's terminal (`sbx daemon restart` stops
@@ -251,7 +252,10 @@ the running sandboxes of the instance).
 | `no binding authorizes <service>` at the create | The project file lacks the `bindings` entry for the service of the kit (default `gitlab`), or the owner did not approve it. The first create asks for the approval | Add the `bindings` and `secrets` lines ([kits](kits.md), "sbx-kit-gitlab"). The create runs in the owner's terminal, without `--yes` |
 | `Permission denied (publickey)` in the VM | The agent holds no key, a wrong key, or the instance does not forward the agent | `sbx-agent status`; then the rows above. The key must be a key of the GitLab account (or a deploy key with write access) |
 | A host key refusal in the VM | The `hostKeys` arg is wrong or old | The owner gets the keys again from the admin of the host, compares them with what the host answers now (the kit's README, "The host keys"), and fixes the arg |
+| HTTPS mode: `sbx-task: <project> sets placeholder and binds the kit credential <service>` | The file binds the kit credential: its Bearer header replaces git's Basic login, and git gets 401 | Remove the `bindings` and `secrets` lines of the kit credential ([kits](kits.md), "HTTPS mode") |
+| HTTPS mode: git says `Authentication failed` or 401, or `glab` gets 401 | No custom secret for the sandbox (the `postCreate` failed or was not approved), or its host or placeholder differs from the kit args `host` and `placeholder`, or the token expired | The owner reads the `postCreate` output of the create (`gitlab-secret: <reason>`); `sbx secret ls` in the project folder shows a custom secret for the sandbox with the placeholder of the kit arg. A new token needs a new task: `sbx-task rm`, then `new` |
+| HTTPS mode: `gitlab-secret: the token command failed (exit <n>)` | The secret store command of `postCreate` failed (for gopass, exit 11: it cannot decrypt, often a locked key) | The owner unlocks the store, then `sbx-task rm <task>` and `new`: only a create runs `postCreate` |
 
-After a fix, a running sandbox needs `sbx-task run <task>` in the owner's terminal, since the agent forward is read at
-the start. The reminder of the GitLab settings (`sbx-task: <project> uses sbx-kit-gitlab. ...`) is no error: it asks
+After a fix of the SSH side, a running sandbox needs `sbx-task run <task>` in the owner's terminal, since the agent
+forward is read at the start. The reminder of the GitLab settings (`sbx-task: <project> uses sbx-kit-gitlab. ...`) is no error: it asks
 the owner to check the settings of each GitLab project ([kits](kits.md)).

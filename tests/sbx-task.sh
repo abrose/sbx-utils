@@ -1720,6 +1720,29 @@ test_hub_new_status_filtered_and_capped() {
   ! grep -qx 49 <<<"$out" || fail "status line 51 printed"
 }
 
+# HTTPS mode of sbx-kit-gitlab: the postCreate host command sets the custom secret after the first start, so the
+# first clone of a private repo fails; new restarts once.
+test_hub_new_gitlab_https_restarts_once() {
+  yq -i '.kits += [{"source": "git+https://github.com/abrose/sbx-kit-gitlab.git",
+    "args": {"host": "gitlab.example.com", "placeholder": "sbx-cs-abcdefgh"}}]' "$hub_file"
+  export STUB_EXEC_OUT=ok
+  exec_answers failed ok
+  "$sbx_task" new hub t1 2>/dev/null
+  assert_eq "$status_read
+stop t1
+$status_read" "$(grep -e '^exec' -e '^stop' "$STUB_LOG")"
+  assert_eq "t1 hub t1 30000 alpha" "$("$sbx_task" ls)"
+}
+
+test_hub_new_without_gitlab_https_does_not_restart() {
+  local rc=0
+  export STUB_EXEC_OUT=ok
+  exec_answers failed ok
+  "$sbx_task" new --yes hub t1 >/dev/null 2>&1 || rc=$?
+  assert_eq 1 "$rc"
+  assert_log_lacks "^stop"
+}
+
 test_run_restarts_once_on_failed_status() {
   local rc=0 out
   export STUB_EXEC_OUT=ok

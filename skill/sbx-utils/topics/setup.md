@@ -15,8 +15,9 @@ nothing and change no setting.
 | `sbx-instance run <instance> -- template ls` | it lists `sbx-stack-base:1` | `bash build.sh --load` in the clone of [sbx-stack-base](https://github.com/abrose/sbx-stack-base) (`bash build.sh` when the Mac has no built image yet) |
 | `sbx-instance run <instance> -- settings ls` | `kit.allowedSources` holds `git+https://github.com/abrose/` | `sbx-instance run <instance> -- settings set kit.allowedSources '<JSON list>'`, with the entries the list holds now plus `"git+https://github.com/abrose/"` |
 | `launchctl list`, its line of `io.github.abrose.sbx-broker` (only for a project with sbx-broker) | the line is there, with a process id in its first column | `sbx-broker install`, from a shell whose `PATH` finds the secret store CLI |
-| `sbx-agent status` in the project folder (only for a project with `sbx-kit-gitlab` or an SSH URL in its map) | it exits 0 | `sbx-agent install` once, then the commands it prints; `sbx-agent load <key file>` once per workday |
+| `sbx-agent status` in the project folder (only for a project with `sbx-kit-gitlab` in SSH mode or an SSH URL in its map) | it exits 0 | `sbx-agent install` once, then the commands it prints; `sbx-agent load <key file>` once per workday |
 | `test -x <sbx-kit-docker clone>/host/sbx-docker-mirror` (only for a project with `sbx-kit-docker`) | it exits 0 | `git clone https://github.com/abrose/sbx-kit-docker.git` into a folder that no sandbox can write |
+| `test -x <sbx-kit-gitlab clone>/host/gitlab-secret` (only for a project with `sbx-kit-gitlab` in HTTPS mode) | it exits 0 | `git clone https://github.com/abrose/sbx-kit-gitlab.git` into a folder that no sandbox can write: the script runs on the Mac with the token, so a `git pull` there changes code that sees the token |
 
 The Claude login belongs to the instance. When Claude in a sandbox says `Not logged in`, the owner runs `/login` in
 that Claude session once; it holds for every sandbox of the instance.
@@ -123,11 +124,14 @@ Ask the owner, one question at a time:
 2. **The instance.** A name from `sbx-instance list`.
 3. **The repos.** One repo: its path on the Mac. One repo that is not on the Mac (for example on GitLab): a hub
    with one map entry. Several repos: the origin URL of each (the VM clones them; see
-   "A project with several repos: the hub"). A repo on GitHub gets a map entry. A GitLab repo gets the SSH entry
-   `<repo>=git@<host>:<group>/<repo>.git` and the kit `sbx-kit-gitlab` ([kits](kits.md)). Ask for the GitLab host and
-   its SSH host keys (from the admin of the host, or its published list). One GitLab host per sandbox. Never write
-   host keys from memory and never invent key bytes: leave `<type> <base64>` in the file and ask the owner for the
-   keys that the host publishes.
+   "A project with several repos: the hub"). A repo on GitHub gets a map entry. A GitLab repo gets the kit
+   `sbx-kit-gitlab` ([kits](kits.md)). One GitLab host per sandbox. Ask for the GitLab host, and whether it takes SSH:
+   - SSH mode: the map entry `<repo>=git@<host>:<group>/<repo>.git`, and the SSH host keys of the host (from its
+     admin, or its published list). Never write host keys from memory and never invent key bytes: leave
+     `<type> <base64>` in the file and ask the owner for the keys that the host publishes.
+   - HTTPS mode (the host refuses SSH): the map entry `<repo>=https://<host>/<group>/<repo>.git`, the arg
+     `placeholder` and the `postCreate` line of the kit row. No host keys, no `bindings` and no `secrets` for the kit
+     credential.
 4. **The language stack and the layers.** Node, Docker, GitHub, GitLab, a browser for website tests, a Claude account of its
    own. Each layer must be a row of [kits](kits.md).
 5. **The workspace mode.** Isolated is the default, for one repo and for several. Several repos: isolated mode on a
@@ -229,10 +233,13 @@ commit already; you write no file into it):
    `printf '/%s\n' <path> >>"$SBX_REPO_DIR/.git/info/exclude"`.
 4. The project file from [the hub template](../templates/hub-sbxenv.yaml): the repo map (`name=<origin URL>`, no
    credential, no user in an `https` URL), the default set `repos`, and the kits of [kits](kits.md).
-5. A repo on GitLab: the map entry `<repo>=git@<host>:<group>/<repo>.git`, the kit entry of `sbx-kit-gitlab` with its
-   `bindings` and `secrets` lines ([kits](kits.md)). Tell the owner the steps of the GitLab path: `sbx-agent install`
-   once, `sbx-agent load <key file>` once per workday, the GitLab settings checklist. `sbx-task new` checks the agent
-   and prints the checklist as a reminder. Every create runs in the owner's terminal: print the `sbx-task` command.
+5. A repo on GitLab, SSH mode: the map entry `<repo>=git@<host>:<group>/<repo>.git`, the kit entry of `sbx-kit-gitlab`
+   with its `bindings` and `secrets` lines ([kits](kits.md)). Tell the owner the steps of the GitLab path:
+   `sbx-agent install` once, `sbx-agent load <key file>` once per workday, the GitLab settings checklist. HTTPS mode:
+   the map entry `<repo>=https://<host>/<group>/<repo>.git`, the kit entry with `placeholder` and its `postCreate`
+   line, no `bindings` ([kits](kits.md)); the owner clones sbx-kit-gitlab (see "Check the Mac") and checks the GitLab
+   settings. `sbx-task new` checks the agent when SSH is in use and prints the checklist as a reminder. Every create
+   runs in the owner's terminal: print the `sbx-task` command.
 6. Named repo sets, when the owner names fixed groups of repos (a feature set, a review set): one arg
    `set-<name>: {default: "<repo>,<repo>"}` per set, next to `repos`. A set name has the task-name form (`a-z`, `0-9`
    and `-`, a letter or digit first, at most 41 characters); each repo needs a map entry. Once the project file

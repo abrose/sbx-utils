@@ -248,6 +248,8 @@ lifecycle:
 - Every create runs in the owner's terminal, never with `--yes`: sbx asks to approve the host command.
 - No `hostKeys`: no SSH agent is needed, and SSH clone URLs read as HTTPS in the VM. Map URLs are
   `https://<host>/<group>/<repo>.git`; an SSH URL in the map still makes `sbx-task` check the agent.
+- A hub: the first start clones before `postCreate` sets the secret, so the clone of a private repo fails once.
+  `sbx-task new` then restarts the sandbox once, and the hook clones again with the secret.
 - Both modes at once: set `hostKeys` and `placeholder`.
 - A person approves and merges. Commits from the sandbox are unsigned.
 

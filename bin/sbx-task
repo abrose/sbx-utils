@@ -566,7 +566,12 @@ cmd_new() {
   trap - EXIT INT TERM
   [ -z "$OVERLAY" ] || warn_old_base
   # template reads the status itself, so that a failure ends in its cleanup.
-  [ "$hub" -eq 0 ] || [ "$no_status" -eq 1 ] || repos_ready || repos_not_ready ""
+  [ "$hub" -eq 0 ] || [ "$no_status" -eq 1 ] || repos_ready && return 0
+  # HTTPS mode of sbx-kit-gitlab: the postCreate host command sets the custom secret after the first start, so the
+  # first clone of a private repo fails. One restart runs the hook again, now with the secret.
+  gitlab_https "$file" || repos_not_ready ""
+  psbx "$PROJECT" stop "$task" || die "cannot stop $task (sbx stop failed); run 'sbx-task run $task'"
+  repos_ready || repos_not_ready " after a restart"
 }
 
 # A hub task: the hub checks again, then the status of the hook. A status that is not ok gets one restart (its start
