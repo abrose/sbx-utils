@@ -534,6 +534,11 @@ cmd_new() {
   fi
   ! needs_ssh "$file" "$map" || ssh_ready "$project"
   gitlab_reminder "$file"
+  local service
+  for service in $(gitlab_https_bound "$file"); do
+    echo "sbx-task: $PROJECT sets placeholder and binds the kit credential $service: the Bearer header replaces" \
+      "git's HTTPS login; remove the binding" >&2
+  done
   mkdir -p "$tasks" "$ports"
   (set -C && : >"$tasks/$task.env") 2>/dev/null || die "task exists: $task"
   PORT_BASE=

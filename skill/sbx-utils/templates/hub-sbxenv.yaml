@@ -18,6 +18,8 @@ kits:
   # The repo map holds origin URLs, never a credential: https://<host>/<path>, ssh://<host>/<path> or git@<host>:<path>.
   # A GitLab repo gets the entry <repo>=git@<host>:<group>/<repo>.git and the kit sbx-kit-gitlab with its bindings and
   # secrets lines (topics/kits.md). The VM clones it over SSH: the owner runs sbx-agent install and sbx-agent load.
+  # For a host that refuses SSH: <repo>=https://<host>/<group>/<repo>.git and sbx-kit-gitlab in HTTPS mode, with its
+  # lifecycle line and no bindings (topics/kits.md).
   - source: git+https://github.com/abrose/sbx-kit-repos.git   # the source of topics/kits.md
     args:
       map: "<repo-a>=https://github.com/<owner>/<repo-a>.git,<repo-b>=https://github.com/<owner>/<repo-b>.git"

@@ -33,10 +33,24 @@ names_gitlab() {
   grep -qF sbx-kit-gitlab "$1" || yq -r '.. | select(tag == "!!str")' "$1" | grep -qF sbx-kit-gitlab
 }
 
-# needs_ssh <project file> <map>: status 0 when the project needs SSH: the file names sbx-kit-gitlab, or an entry of the
+# gitlab_ssh <project file>: status 0 when an entry of .kits names sbx-kit-gitlab and sets args.hostKeys (SSH mode).
+gitlab_ssh() {
+  yq -e '[.kits[] | select(tag == "!!map" and ((.source // "") | contains("sbx-kit-gitlab"))
+    and (.args.hostKeys // "") != "")] | length > 0' "$1" >/dev/null 2>&1
+}
+
+# gitlab_https_bound <project file>: prints the service of each entry of sbx-kit-gitlab that sets args.placeholder
+# (HTTPS mode) while the file binds its kit credential (args.service, default gitlab). Status 0 when there is one.
+gitlab_https_bound() {
+  yq -e '(.bindings // {}) as $b | [.kits[] | select(tag == "!!map" and ((.source // "") | contains("sbx-kit-gitlab"))
+    and (.args.placeholder // "") != "") | .args.service // "gitlab" | select(. as $s | $b | has($s))]
+    | select(length > 0) | .[]' "$1" 2>/dev/null
+}
+
+# needs_ssh <project file> <map>: status 0 when the project needs SSH: sbx-kit-gitlab in SSH mode, or an entry of the
 # repo map (name=url[,name=url...]) has an ssh:// URL or a <user>@<host>: URL.
 needs_ssh() {
-  names_gitlab "$1" || grep -Eq '(^|,)[^=,]*=(ssh://|[^/:@,=]+@[^/:@,=]+:)' <<<"$2"
+  gitlab_ssh "$1" || grep -Eq '(^|,)[^=,]*=(ssh://|[^/:@,=]+@[^/:@,=]+:)' <<<"$2"
 }
 
 # ssh_ready <project>: the project needs SSH. Reads the settings of the instance (the instance name is in $instance, from instance_here),

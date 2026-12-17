@@ -1858,7 +1858,7 @@ test_old_record_without_repos() {
 key1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeyonetestkeyonetestkeyone owner-mail@example.com (ED25519)'
 key2='ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCtestkeytwo owner-mail@example.com (RSA)'
 
-# gitlab_project: the project "gl", which names sbx-kit-gitlab.
+# gitlab_project: the project "gl", which names sbx-kit-gitlab in SSH mode (hostKeys set).
 gitlab_project() {
   mkdir -p "$SBX_PROJECTS/gl"
   printf 'check\n' >"$SBX_PROJECTS/gl/.sbx-instance"
@@ -1870,8 +1870,17 @@ args:
   branch: {required: true}
   portBase: {required: true}
 kits:
-  - git+https://github.com/abrose/sbx-kit-gitlab.git#ref=abc
+  - source: git+https://github.com/abrose/sbx-kit-gitlab.git#ref=abc
+    args:
+      host: gitlab.example.com
+      hostKeys: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtestkeyonetestkeyonetestkeyone
 EOF
+}
+
+# gitlab_https_project: the project "gl" in HTTPS mode: a placeholder, no hostKeys.
+gitlab_https_project() {
+  gitlab_project
+  yq -i 'del(.kits[0].args.hostKeys) | .kits[0].args.placeholder = "sbx-cs-abcdefgh"' "$SBX_PROJECTS/gl/sbxenv.yaml"
 }
 
 reminder_head="sbx-task: gl uses sbx-kit-gitlab. The kit does not block approve or merge. Check each GitLab project:"
@@ -1938,6 +1947,60 @@ test_new_gitlab_prints_reminder() {
   err=$("$sbx_task" new gl t2 2>&1) || rc=$?
   assert_eq 1 "$rc"
   case $err in "$reminder_head"*) ;; *) fail "stderr: $err" ;; esac
+}
+
+test_new_gitlab_https_skips_ssh_check() {
+  local err
+  gitlab_https_project
+  export STUB_SSH_ADD_RC=2
+  err=$("$sbx_task" new gl t1 2>&1)
+  assert_eq "" "$(cat "$STUB_SSH_ADD_LOG")"
+  case $err in "$reminder_head"*) ;; *) fail "stderr: $err" ;; esac
+  assert_log_has "env create $(targs t1) $SBX_PROJECTS/gl/sbxenv.yaml"
+}
+
+test_new_gitlab_https_ssh_url_in_map_checks_agent() {
+  local rc=0 err
+  export STUB_EXEC_OUT=ok
+  yq -i '.kits[1].args.map = "alpha=git@gitlab.example.com:g/r.git"
+    | .kits += [{"source": "git+https://github.com/abrose/sbx-kit-gitlab.git",
+      "args": {"host": "gitlab.example.com", "placeholder": "sbx-cs-abcdefgh"}}]' "$hub_file"
+  export STUB_SSH_ADD_RC=1
+  err=$("$sbx_task" new hub t1 2>&1) || rc=$?
+  assert_eq 1 "$rc"
+  assert_eq "the SSH agent for sbx holds no key: run sbx-agent load" "$err"
+  assert_log_lacks "^env create"
+}
+
+test_new_gitlab_https_warns_bound_credential() {
+  local err
+  gitlab_https_project
+  yq -i '.bindings.gitlab.apiKey.domains = ["gitlab.example.com"]' "$SBX_PROJECTS/gl/sbxenv.yaml"
+  export STUB_SSH_ADD_RC=2
+  err=$("$sbx_task" new gl t1 2>&1)
+  case $err in
+    *"sbx-task: gl sets placeholder and binds the kit credential gitlab: the Bearer header replaces git's HTTPS login; remove the binding"*) ;;
+    *) fail "stderr: $err" ;;
+  esac
+}
+
+test_new_gitlab_https_service_binding_warns() {
+  local err
+  gitlab_https_project
+  yq -i '.kits[0].args.service = "gl-api" | .bindings.gitlab.apiKey.domains = ["x"]
+    | .bindings.gl-api.apiKey.domains = ["gitlab.example.com"]' "$SBX_PROJECTS/gl/sbxenv.yaml"
+  export STUB_SSH_ADD_RC=2
+  err=$("$sbx_task" new gl t1 2>&1)
+  case $err in *"binds the kit credential gl-api:"*) ;; *) fail "stderr: $err" ;; esac
+}
+
+test_new_gitlab_ssh_with_binding_does_not_warn() {
+  local err
+  gitlab_project
+  yq -i '.bindings.gitlab.apiKey.domains = ["gitlab.example.com"]' "$SBX_PROJECTS/gl/sbxenv.yaml"
+  export STUB_SSH_ADD_OUT=$key1
+  err=$("$sbx_task" new gl t1 2>&1)
+  case $err in *"binds the kit credential"*) fail "warning in SSH mode: $err" ;; esac
 }
 
 test_new_ssh_url_in_map_checks_agent() {
